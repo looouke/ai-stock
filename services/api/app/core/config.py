@@ -38,6 +38,10 @@ class Settings:
         "https://qianfan.baidubce.com/v2/ai_search/chat/completions",
     )
     calendar_news_provider: str = os.getenv("CALENDAR_NEWS_PROVIDER", "mock")
+    calendar_scheduler_enabled: bool = os.getenv("CALENDAR_SCHEDULER_ENABLED", "true").lower() not in {"0", "false", "no"}
+    calendar_scheduler_morning_time: str = os.getenv("CALENDAR_SCHEDULER_MORNING_TIME", "08:30")
+    calendar_scheduler_midday_time: str = os.getenv("CALENDAR_SCHEDULER_MIDDAY_TIME", "12:30")
+    calendar_scheduler_evening_time: str = os.getenv("CALENDAR_SCHEDULER_EVENING_TIME", "20:30")
     free_daily_limit: int = int(os.getenv("FREE_DAILY_LIMIT", "3"))
     paid_daily_limit: int = int(os.getenv("PAID_DAILY_LIMIT", "10"))
 

@@ -185,6 +185,11 @@
     if (node) node.textContent = text;
   }
 
+  function setSchedulerStatus(text) {
+    const node = $("#adminSchedulerStatus");
+    if (node) node.textContent = text;
+  }
+
   function displayCalendarSource(sourceName) {
     const source = String(sourceName || "").trim();
     const normalized = source.toLowerCase().replace(/_/g, "-");
@@ -277,6 +282,47 @@
       setSettingsStatus("已保存");
     } catch (error) {
       setSettingsStatus("保存失败");
+    }
+  }
+
+  function renderSchedulerStatus(status) {
+    const info = $("#adminSchedulerInfo");
+    if (!info) return;
+    const schedule = status.schedule || {};
+    const lastStatus = status.last_error
+      ? `最近错误：${status.last_error}`
+      : status.last_success
+      ? `最近成功：${status.last_success}`
+      : "最近状态：尚未执行";
+    info.innerHTML = `
+      <span>早上自动采集：${escapeHtml(schedule.morning_collect || "--")}</span>
+      <span>午间补采：${escapeHtml(schedule.midday_collect || "--")}</span>
+      <span>晚上次日预览：${escapeHtml(schedule.evening_preview || "--")}</span>
+      <span>${escapeHtml(lastStatus)}</span>
+    `;
+    setSchedulerStatus(status.running ? "运行中" : status.enabled ? "已启用" : "未启用");
+  }
+
+  async function loadSchedulerStatus() {
+    if (!$("#schedulerSettings")) return;
+    setSchedulerStatus("读取中");
+    try {
+      const status = await request("/calendar/scheduler/status");
+      renderSchedulerStatus(status);
+    } catch (error) {
+      setSchedulerStatus("读取失败");
+    }
+  }
+
+  async function runSchedulerJob(job) {
+    setSchedulerStatus("执行中");
+    try {
+      const status = await request(`/calendar/scheduler/run?job=${encodeURIComponent(job)}`, { method: "POST" });
+      renderSchedulerStatus(status);
+      await loadItems();
+      await loadEvents();
+    } catch (error) {
+      setSchedulerStatus("执行失败");
     }
   }
 
@@ -877,6 +923,10 @@
     });
     $("#adminSaveSettings")?.addEventListener("click", saveSettings);
     $("#adminReloadSettings")?.addEventListener("click", loadSettings);
+    $("#adminReloadScheduler")?.addEventListener("click", loadSchedulerStatus);
+    $("#adminRunMorningCollect")?.addEventListener("click", () => runSchedulerJob("morning_collect"));
+    $("#adminRunMiddayCollect")?.addEventListener("click", () => runSchedulerJob("midday_collect"));
+    $("#adminRunEveningPreview")?.addEventListener("click", () => runSchedulerJob("evening_preview"));
     $("#adminSaveAgentSettings")?.addEventListener("click", saveAgentSettings);
     $("#adminReloadAgentSettings")?.addEventListener("click", loadAgentSettings);
     $("#adminCheckAgent")?.addEventListener("click", checkAgentStatus);
@@ -974,6 +1024,7 @@
     loadTaskPrompts();
     loadAIContent();
     loadSettings();
+    loadSchedulerStatus();
     loadItems();
     loadEvents();
   });

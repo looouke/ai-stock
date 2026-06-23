@@ -262,6 +262,27 @@ async def generate_calendar_summary(
     return await calendar_service.generate_summary(date)
 
 
+@router.get("/calendar/scheduler/status")
+async def get_calendar_scheduler_status(
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    from app.main import calendar_scheduler
+
+    return calendar_scheduler.status()
+
+
+@router.post("/calendar/scheduler/run")
+async def run_calendar_scheduler_job(
+    job: str = Query("morning_collect", description="morning_collect|midday_collect|evening_preview"),
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    from app.main import calendar_scheduler
+
+    return await calendar_scheduler.run_now(job)
+
+
 @router.get("/openclaw/status")
 async def get_openclaw_status(
     x_admin_token: str | None = Header(default=None),

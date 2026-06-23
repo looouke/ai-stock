@@ -47,6 +47,7 @@
           <a href="#agentTaskPrompts">Prompt 路由</a>
           <a href="#aiContentReview">AI 内容审核</a>
           <a href="#collectionSettings">采集设置</a>
+          <a href="#schedulerSettings">定时任务</a>
           <a href="#featureSettings">功能设置</a>
           <a href="#auditSettings">审核规则</a>
         </aside>
@@ -375,6 +376,29 @@
                 <button id="adminSaveSettings" type="button">保存采集设置</button>
                 <button id="adminReloadSettings" type="button">重新读取设置</button>
               </div>
+            </div>
+          </section>
+
+          <section id="schedulerSettings" class="admin-panel muted-panel">
+            <div class="section-head">
+              <div>
+                <p class="section-kicker">Scheduler</p>
+                <h2>财经日历定时采集</h2>
+                <p class="section-note">后端服务启动后会按计划自动采集：早上采集当日、午间补采当日、晚上生成次日事件预览。内容仍进入后台审核池，不会绕过管理员审核。</p>
+              </div>
+              <span id="adminSchedulerStatus" class="status-badge">未读取</span>
+            </div>
+            <div id="adminSchedulerInfo" class="admin-rule-list scheduler-info">
+              <span>早上自动采集：--</span>
+              <span>午间补采：--</span>
+              <span>晚上次日预览：--</span>
+              <span>最近状态：--</span>
+            </div>
+            <div class="admin-actions">
+              <button id="adminReloadScheduler" type="button">刷新定时状态</button>
+              <button id="adminRunMorningCollect" type="button">立即执行早采</button>
+              <button id="adminRunMiddayCollect" type="button">立即执行午补</button>
+              <button id="adminRunEveningPreview" type="button">立即生成次日预览</button>
             </div>
           </section>
 

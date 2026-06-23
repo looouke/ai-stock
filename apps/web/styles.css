@@ -285,6 +285,7 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .muted-panel { background: rgba(255, 255, 255, 0.72); }
 .admin-setting-grid, .admin-rule-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .admin-setting-grid label, .admin-rule-list span { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #344150; font-size: 14px; font-weight: 800; }
+.scheduler-info { margin: 14px 0 16px; }
 .admin-setting-grid input { margin-right: 8px; accent-color: var(--teal); }
 .admin-settings-form { display: grid; gap: 14px; }
 .admin-settings-form > label:not(.check-row) { display: grid; gap: 8px; color: var(--muted); font-size: 14px; font-weight: 900; }
