@@ -196,7 +196,9 @@
       button.innerHTML = `${date.getDate()}<span>${weekdayText(date)}</span>`;
       button.classList.toggle("active", index === 0);
       button.addEventListener("click", () => {
-        window.location.href = `./calendar.html?date=${encodeURIComponent(dateKey)}`;
+        buttons.forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+        renderHomeCalendarNews(dateKey);
       });
       button.setAttribute("aria-label", index === 0 ? "今日关键事件" : `${date.getMonth() + 1}月${date.getDate()}日关键事件`);
     });
