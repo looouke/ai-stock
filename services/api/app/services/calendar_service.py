@@ -384,7 +384,7 @@ class CalendarService:
         self,
         payload: AdminCalendarCollectionSettings,
     ) -> AdminCalendarCollectionSettings:
-        self._collection_settings = payload
+        self._collection_settings = self._repair_collection_settings(payload)
         self._save_store()
         return self._collection_settings
 
@@ -1070,6 +1070,31 @@ class CalendarService:
             raise KeyError(item_id)
         return item
 
+    def _repair_collection_settings(
+        self,
+        settings_payload: AdminCalendarCollectionSettings,
+    ) -> AdminCalendarCollectionSettings:
+        defaults = AdminCalendarCollectionSettings()
+        data = settings_payload.model_dump()
+        for field in (
+            "collection_query_template",
+            "tavily_query_template",
+            "baidu_query_template",
+            "agent_query_template",
+            "openclaw_query_template",
+        ):
+            value = str(data.get(field) or "")
+            if self._looks_like_broken_text(value):
+                data[field] = getattr(defaults, field)
+        return AdminCalendarCollectionSettings(**data)
+
+    def _looks_like_broken_text(self, value: str) -> bool:
+        text = value.strip()
+        if not text:
+            return False
+        question_count = text.count("?")
+        return question_count >= 6 and question_count / max(1, len(text)) > 0.2
+
     def _load_store(self) -> None:
         if not self._store_path.exists():
             return
@@ -1097,7 +1122,9 @@ class CalendarService:
                     "openclaw_query_template",
                     settings_data.get("tavily_query_template", self._collection_settings.collection_query_template),
                 )
-            self._collection_settings = AdminCalendarCollectionSettings(**settings_data)
+            self._collection_settings = self._repair_collection_settings(
+                AdminCalendarCollectionSettings(**settings_data)
+            )
 
     def _save_store(self) -> None:
         self._store_path.parent.mkdir(parents=True, exist_ok=True)
