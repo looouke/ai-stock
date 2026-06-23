@@ -1,0 +1,161 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>个股 AI 分析 - 智研股票</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./index.html#top" aria-label="智研股票 AI 分析首页">
+        <span class="brand-mark">智</span>
+        <span>智研股票</span>
+      </a>
+      <div class="topbar-right">
+        <nav class="nav" aria-label="主导航">
+          <a href="./index.html">首页</a>
+          <a href="./calendar.html">日历</a><a href="./market.html">大盘</a>
+          <a href="./stock.html">个股</a>
+          <a href="./member.html">会员</a>
+        </nav>
+        <a class="ghost-button" href="./login.html">登录</a>
+        <a class="solid-button" href="./register.html">注册</a>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero stock-hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Individual Stock AI Report</p>
+          <h1>个股 AI 分析报告</h1>
+          <p class="lede">输入股票代码或名称，系统聚合行情、公告、新闻、企业动向、专利和舆情证据，生成结构化个股分析报告。</p>
+        </div>
+        <form id="queryForm" class="query-panel" aria-label="股票查询">
+          <label for="stockCode">股票代码或名称</label>
+          <div class="search-row">
+            <input id="stockCode" name="stockCode" type="text" value="600519" placeholder="例如 600519 / 贵州茅台" autocomplete="off" />
+            <button type="submit">生成报告</button>
+          </div>
+          <div class="quota-strip" aria-label="查询额度">
+            <span>免费额度 <strong id="freeQuota">3</strong>/3</span>
+            <span>会员额度 <strong id="paidQuota">10</strong>/10</span>
+          </div>
+        </form>
+      </section>
+
+      <section class="personalization" aria-label="个性化参数">
+        <div>
+          <p class="section-kicker">会员个性化分析</p>
+          <h2>结合你的持仓状态看风险</h2>
+        </div>
+        <div class="slider-grid">
+          <label class="slider-card" for="positionSize">
+            <span>持仓占比</span>
+            <strong><output id="positionOutput">25</output>%</strong>
+            <input id="positionSize" type="range" min="0" max="100" value="25" />
+          </label>
+          <label class="slider-card" for="profitLoss">
+            <span>当前盈亏</span>
+            <strong><output id="profitOutput">-8</output>%</strong>
+            <input id="profitLoss" type="range" min="-80" max="120" value="-8" />
+          </label>
+        </div>
+      </section>
+
+      <section id="report" class="report-section" aria-live="polite">
+        <div class="report-header">
+          <div>
+            <p class="section-kicker">AI Report</p>
+            <h2 id="reportTitle">贵州茅台 600519</h2>
+            <p id="reportMeta">基于模拟行情和情报结构演示，后端可替换为 OpenClaw / OpenAI Agent / MCP 工具链。</p>
+          </div>
+          <span id="statusBadge" class="status-badge">已生成</span>
+        </div>
+
+        <div class="market-board">
+          <div class="metric"><span>现价</span><strong id="lastPrice">1688.00</strong></div>
+          <div class="metric"><span>涨跌幅</span><strong id="changePct" class="down">-1.24%</strong></div>
+          <div class="metric"><span>成交额</span><strong>82.4 亿</strong></div>
+          <div class="metric"><span>PE-TTM</span><strong>24.6</strong></div>
+        </div>
+
+        <div class="visual-row">
+          <div class="chart-panel" aria-label="价格走势示意图">
+            <div class="chart-bars">
+              <span style="height:42%"></span><span style="height:55%"></span><span style="height:48%"></span><span style="height:64%"></span><span style="height:59%"></span><span style="height:71%"></span><span style="height:66%"></span><span style="height:52%"></span><span style="height:46%"></span><span style="height:39%"></span><span style="height:44%"></span><span style="height:57%"></span>
+            </div>
+          </div>
+          <div class="summary-panel">
+            <h3>核心摘要</h3>
+            <p id="summaryText">公司基本面仍以高盈利能力和强现金流为主要特征，短期需关注消费需求、估值消化、渠道价格和市场风格切换。当前报告只提供信息整理和风险提示。</p>
+          </div>
+        </div>
+
+        <div class="report-grid">
+          <article class="report-card"><h3>财务质量</h3><p>重点观察收入增长、毛利率、经营现金流和库存变化。若增速放缓但估值仍处高位，需提高安全边际要求。</p></article>
+          <article class="report-card"><h3>最新动向</h3><p>聚合公告、新闻、搜索 API 与企业公开资料，优先识别经营变化、重大合同、监管事项和产品进展。</p></article>
+          <article class="report-card"><h3>专利与创新</h3><p>专利线索用于观察研发方向和技术储备，但需要结合商业化进展、收入贡献和竞争格局一起判断。</p></article>
+          <article class="report-card"><h3>舆情情绪</h3><p>股吧等社区内容用于观察市场关注度和情绪分歧，因噪声较高，应降低权重并与公告、财务数据交叉验证。</p></article>
+        </div>
+
+        <div class="personal-note">
+          <h3>个性化风险提示</h3>
+          <p id="personalizedText">当前持仓占比 25%，盈亏 -8%。若单股仓位较高，短期波动可能明显影响账户净值，建议优先评估集中度风险和可承受回撤。</p>
+        </div>
+      </section>
+
+      <section id="intelligence" class="intelligence-section">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker">Information Intelligence</p>
+            <h2>个股信息获取与交叉验证</h2>
+          </div>
+          <div class="sentiment-pill"><span id="sentimentLabel">中性</span><strong id="sourceCount">6</strong> 条来源</div>
+        </div>
+        <div class="source-grid">
+          <article class="source-card"><span>公告</span><h3>交易所 / 巨潮资讯</h3><p>最高权重来源，优先识别业绩、分红、股东变化、问询函、重大合同。</p></article>
+          <article class="source-card"><span>新闻</span><h3>财经媒体 / 搜索 API</h3><p>通过 Baidu、Tavily 等搜索接口发现最新事件，并做去重、时效和来源评级。</p></article>
+          <article class="source-card"><span>企业动向</span><h3>官网 / 公开资料</h3><p>跟踪产品、渠道、管理层、经营活动和品牌动作，和公告信息互相印证。</p></article>
+          <article class="source-card"><span>专利</span><h3>知识产权线索</h3><p>观察研发方向、技术储备和创新节奏，避免把专利数量直接等同于业绩贡献。</p></article>
+          <article class="source-card"><span>舆情</span><h3>股吧 / 社区情绪</h3><p>统计热度、分歧和情绪倾向，低权重纳入分析，避免被噪声牵引。</p></article>
+          <article class="source-card"><span>证据包</span><h3>来源、时间、可信度</h3><p>每条情报保留来源、发布时间、新鲜度、可信度、情绪分和标签，便于审计。</p></article>
+        </div>
+      </section>
+
+      <section class="search-links-section" aria-label="OpenClaw 个股搜索入口">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker">OpenClaw Search</p>
+            <h2>个股信息交叉检索</h2>
+            <p>围绕当前股票生成公告、新闻、股吧、研报、专利等多引擎搜索入口，作为 AI 报告证据补充。</p>
+          </div>
+          <span class="status-badge">搜索入口</span>
+        </div>
+        <div id="stockSearchLinks" class="search-link-grid" aria-live="polite"></div>
+      </section>
+
+      <footer id="compliance" class="site-footer">
+        <p>合规提示：本报告由 AI 基于公开信息和第三方数据自动生成，仅用于信息整理和学习参考，不构成任何投资建议、收益承诺或交易依据。证券市场有风险，投资需谨慎。</p>
+      </footer>
+    </main>
+
+    <dialog id="askDialog" class="ask-dialog">
+      <form id="askForm" method="dialog" class="ask-dialog-panel">
+        <div class="dialog-head">
+          <div><p class="section-kicker">财经问答</p><h2>问一个股票相关的问题</h2></div>
+          <button class="icon-close" type="button" id="closeAskDialog" aria-label="关闭">×</button>
+        </div>
+        <label for="askInput">你的问题</label>
+        <textarea id="askInput" rows="5" placeholder="例如：A股现在更适合看成长还是红利？新能源车产业链最近怎么看？"></textarea>
+        <div class="quota-strip dialog-quota"><span>免费问答 <strong id="freeAskQuota">1</strong>/1</span><span>会员问答 <strong id="paidAskQuota">10</strong>/10</span></div>
+        <div class="dialog-actions"><button id="askSubmit" type="submit">提交问题</button></div>
+        <div id="askAnswer" class="ask-answer">AI 回答会显示在这里。</div>
+      </form>
+    </dialog>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
+
+

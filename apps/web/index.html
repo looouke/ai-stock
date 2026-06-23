@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>智研股票 AI 分析</title>
+    <link rel="stylesheet" href="./styles.css?v=20260623-5" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./index.html#top" aria-label="智研股票 AI 分析首页">
+        <span class="brand-mark">智</span>
+        <span>智研股票</span>
+      </a>
+      <div class="topbar-right">
+        <nav class="nav" aria-label="主导航">
+          <a href="./index.html" aria-current="page">首页</a>
+          <a href="./calendar.html">日历</a>
+          <a href="./market.html">大盘</a>
+          <a href="./stock.html">个股</a>
+          <a href="./member.html">会员</a>
+        </nav>
+        <a class="ghost-button" href="./login.html">登录</a>
+        <a class="solid-button" href="./register.html">注册</a>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="home-hero">
+        <div class="home-intro">
+          <p class="eyebrow">AI Stock Intelligence</p>
+          <h1>智研股票</h1>
+          <p class="lede">用 AI 聚合行情、公告、新闻、日历事件和舆情线索，把股票和市场信息整理成可读、可追踪、可审计的分析报告。</p>
+        </div>
+        <div class="home-market-snapshot" aria-label="首页大盘摘要">
+          <div class="guess-card-head">
+            <span id="nextRoundTarget">预测下一交易日收盘涨跌</span>
+            <strong id="guessParticipants">1,286 人参与</strong>
+          </div>
+          <div class="guess-score-row" aria-label="用户积分与签到">
+            <span>我的积分 <strong id="userPoints">10</strong></span>
+            <button id="checkInButton" type="button">签到 +1</button>
+          </div>
+          <div id="streakRewardText" class="streak-policy">连续签到：3 天额外 +2，7 天额外 +5，30 天额外 +20</div>
+          <div class="guess-ratio-box" aria-label="看涨看跌比例">
+            <div id="bullRatioBar" class="guess-ratio-fill bull" role="button" tabindex="0" data-guess-direction="bull" style="width: 58%">看涨 58%</div>
+            <div id="bearRatioBar" class="guess-ratio-fill bear" role="button" tabindex="0" data-guess-direction="bear" style="width: 42%">看跌 42%</div>
+          </div>
+          <p id="guessLockNote" class="guess-rule-note">每期 09:25 锁定，结果按目标交易日收盘价相对上一交易日收盘价判定。</p>
+        </div>
+      </section>
+
+      <section class="home-feature-grid" aria-label="首页功能入口">
+        <article class="home-feature-card primary-feature">
+          <div>
+            <p class="section-kicker">Market Calendar</p>
+            <h2>财经日历</h2>
+            <p>快速浏览今日与未来几天的关键财经节点，详细新闻、来源和完整时间线进入日历页查看。</p>
+            <div class="calendar-brief" aria-label="近期重要财经事项摘要">
+              <strong>近期要闻摘要</strong>
+              <p>6月12日｜政策预期与流动性窗口仍是市场定价主线，红利与低估值方向相对抗跌。</p>
+              <p>6月13日｜交易所公告集中更新，分红、业绩预告和产业订单变化需要持续跟踪。</p>
+              <p>6月17日｜重点关注宏观数据、海外利率信号与科技成长方向的资金回流节奏。</p>
+            </div>
+          </div>
+          <div class="home-calendar-widget" aria-label="首页财经日历摘要">
+            <div class="mini-calendar-days" aria-label="今日与未来几天关键事件">
+              <button class="active" type="button" data-home-calendar-day="2026-06-10">10<span>周三</span></button>
+              <button type="button" data-home-calendar-day="2026-06-11">11<span>周四</span></button>
+              <button type="button" data-home-calendar-day="2026-06-12">12<span>周五</span></button>
+              <button type="button" data-home-calendar-day="2026-06-17">17<span>周三</span></button>
+            </div>
+            <div id="homeCalendarNews" class="mini-calendar-news" aria-live="polite"></div>
+            <a class="link-button" href="./calendar.html">进入财经日历</a>
+          </div>
+        </article>
+
+        <article class="home-feature-card">
+          <p class="section-kicker">Market Pulse</p>
+          <h2>大盘 AI 分析</h2>
+          <p>查看沪市、深市、创业板的 K 线图示意、AI 市场观察和近 6 日收盘分析。</p>
+          <div class="home-market-digest" aria-live="polite">
+            <div id="homeMarketDigestTime" class="home-market-digest-time">今日盘面解读</div>
+            <p id="homeMarketDigest"></p>
+          </div>
+          <div class="carousel-mini-list market-switcher" aria-label="切换首页大盘解读">
+            <button class="active" type="button" data-home-market="sh">沪市</button>
+            <button type="button" data-home-market="sz">深市</button>
+            <button type="button" data-home-market="cyb">创业板</button>
+          </div>
+          <a class="link-button" href="./market.html">进入大盘</a>
+        </article>
+
+        <article class="home-feature-card">
+          <p class="section-kicker">Individual Stock AI Report</p>
+          <h2>个股 AI 分析报告</h2>
+          <p>输入股票代码或名称，系统聚合行情、公告、新闻、企业动向、专利和舆情证据，生成结构化个股分析报告。</p>
+          <form id="heroStockForm" class="home-stock-form compact-stock-form" aria-label="首页个股分析入口">
+            <label for="heroStockCode">股票代码或名称</label>
+            <div class="home-stock-row compact-stock-row">
+              <input id="heroStockCode" type="text" value="600519" placeholder="例如 600519" autocomplete="off" />
+            </div>
+          </form>
+          <button class="home-stock-submit" type="submit" form="heroStockForm">分析</button>
+        </article>
+
+        <article class="home-feature-card">
+          <p class="section-kicker">Member Services</p>
+          <h2>会员服务</h2>
+          <p>会员可使用更多财经问答、量化选股、个股分析额度，并订阅每日股票分析报告到邮箱。</p>
+          <form id="homeMemberForm" class="home-member-form" aria-label="首页会员服务入口">
+            <label id="homeMemberLabel" for="homeMemberInput">财经问题</label>
+            <div class="home-member-row">
+              <input id="homeMemberInput" type="text" value="今天红利板块还能追吗？" autocomplete="off" />
+              <button type="submit">进入</button>
+            </div>
+          </form>
+          <div class="carousel-mini-list member-switcher" aria-label="切换会员服务输入">
+            <button class="active" type="button" data-member-service="ask">问答 5 次/日</button>
+            <button type="button" data-member-service="screen">选股 5 次/日</button>
+            <button type="button" data-member-service="email">邮件订阅</button>
+          </div>
+          <a class="link-button" href="./member.html">查看会员</a>
+        </article>
+      </section>
+
+      <footer id="compliance" class="site-footer">
+        <p>合规提示：本服务由 AI 基于公开信息和第三方数据自动生成，仅用于信息整理和学习参考，不构成任何投资建议、收益承诺或交易依据。证券市场有风险，投资需谨慎。</p>
+      </footer>
+    </main>
+
+    <script src="./app.js?v=20260623-5"></script>
+  </body>
+</html>

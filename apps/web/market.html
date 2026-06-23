@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>大盘 AI 分析 - 智研股票</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./index.html#top" aria-label="智研股票 AI 分析首页">
+        <span class="brand-mark">智</span>
+        <span>智研股票</span>
+      </a>
+      <div class="topbar-right">
+        <nav class="nav" aria-label="主导航">
+          <a href="./index.html">首页</a>
+          <a href="./calendar.html">日历</a>
+          <a href="./market.html" aria-current="page">大盘</a>
+          <a href="./stock.html">个股</a>
+          <a href="./member.html">会员</a>
+        </nav>
+        <a class="ghost-button" href="./login.html">登录</a>
+        <a class="solid-button" href="./register.html">注册</a>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="calendar-hero">
+        <p class="eyebrow">Market Pulse</p>
+        <h1>大盘 AI 分析</h1>
+        <p class="lede">汇总主要指数、资金风格、市场情绪和近几日收盘复盘，辅助判断当前市场环境。</p>
+      </section>
+
+      <section id="market" class="market-section">
+        <div class="market-copy">
+          <p class="section-kicker">Market Pulse</p>
+          <div id="marketTime" class="market-time" aria-label="当前日期时间"></div>
+          <h2>今日大盘 AI 分析</h2>
+          <p id="marketAnalysis">沪深主要指数早盘震荡后分化，资金更偏向高股息、央国企和部分低估值方向。成长板块仍受成交量和风险偏好约束，短线需要关注量能是否持续放大。</p>
+          <div class="market-tags" aria-label="大盘观察标签">
+            <span id="marketMood">情绪：中性偏谨慎</span>
+            <span id="marketStyle">风格：红利占优</span>
+            <span id="marketRisk">风险：量能不足</span>
+          </div>
+        </div>
+        <div class="kline-panel" aria-label="大盘K线图示意">
+          <div class="market-tabs" role="tablist" aria-label="大盘市场切换">
+            <button class="market-tab active" type="button" data-market="sh" role="tab" aria-selected="true">沪市</button>
+            <button class="market-tab" type="button" data-market="sz" role="tab" aria-selected="false">深市</button>
+            <button class="market-tab" type="button" data-market="cyb" role="tab" aria-selected="false">创业板</button>
+          </div>
+          <div class="kline-header">
+            <div><span id="marketIndexName">上证指数</span><strong id="marketIndexValue">3,052.18</strong></div>
+            <div id="marketChangeBox" class="down"><span>日涨跌</span><strong id="marketChangeValue">-0.42%</strong></div>
+          </div>
+          <div id="klineChart" class="kline-chart">
+            <span class="candle upc" style="--h:62%;--w:82%;--t:20%;"></span>
+            <span class="candle downc" style="--h:74%;--w:46%;--t:14%;"></span>
+            <span class="candle upc" style="--h:54%;--w:66%;--t:30%;"></span>
+            <span class="candle upc" style="--h:68%;--w:44%;--t:18%;"></span>
+            <span class="candle downc" style="--h:78%;--w:58%;--t:12%;"></span>
+            <span class="candle downc" style="--h:64%;--w:38%;--t:24%;"></span>
+            <span class="candle upc" style="--h:50%;--w:72%;--t:34%;"></span>
+            <span class="candle downc" style="--h:70%;--w:48%;--t:18%;"></span>
+            <span class="candle upc" style="--h:58%;--w:60%;--t:27%;"></span>
+            <span class="candle downc" style="--h:82%;--w:50%;--t:10%;"></span>
+            <span class="candle upc" style="--h:66%;--w:56%;--t:22%;"></span>
+            <span class="candle downc" style="--h:72%;--w:42%;--t:17%;"></span>
+          </div>
+          <div id="marketNote" class="market-note">AI 观察：若午后指数无法重新站回短期均线，短线仍以防守和结构性机会为主。</div>
+        </div>
+        <div class="market-history" aria-label="近6天大盘收盘分析">
+          <div class="history-head"><span>近 6 天收盘分析</span></div>
+          <div class="history-list">
+            <a href="#market">06月11日｜震荡偏弱，红利与低估值相对占优</a>
+            <a href="#market">06月10日｜缩量整理，短线资金延续防守思路</a>
+            <a href="#market">06月09日｜指数反抽，成长方向分化修复</a>
+            <a href="#market">06月06日｜权重托底，市场情绪温和回升</a>
+            <a href="#market">06月05日｜量能不足，主题轮动速度加快</a>
+            <a href="#market">06月04日｜低开回稳，资金关注高股息方向</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="search-links-section" aria-label="OpenClaw 大盘搜索入口">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker">OpenClaw Search</p>
+            <h2>大盘信息交叉检索</h2>
+            <p>使用 OpenClaw 多引擎搜索技能生成可审计搜索入口，用于核验大盘、政策、资金面和收盘分析线索。</p>
+          </div>
+          <span class="status-badge">搜索入口</span>
+        </div>
+        <div id="marketSearchLinks" class="search-link-grid" aria-live="polite"></div>
+      </section>
+
+      <footer id="compliance" class="site-footer">
+        <p>合规提示：本报告由 AI 基于公开信息和第三方数据自动生成，仅用于信息整理和学习参考，不构成任何投资建议、收益承诺或交易依据。证券市场有风险，投资需谨慎。</p>
+      </footer>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

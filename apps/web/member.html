@@ -1,0 +1,69 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>会员服务 - 智研股票</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./index.html#top" aria-label="智研股票 AI 分析首页"><span class="brand-mark">智</span><span>智研股票</span></a>
+      <div class="topbar-right">
+        <nav class="nav" aria-label="主导航"><a href="./index.html">首页</a><a href="./calendar.html">日历</a><a href="./market.html">大盘</a><a href="./stock.html">个股</a><a href="./member.html">会员</a></nav>
+        <a class="ghost-button" href="./login.html">登录</a><a class="solid-button" href="./register.html">注册</a>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero member-hero">
+        <div class="hero-copy"><p class="eyebrow">Member Services</p><h1>会员专属 AI 服务</h1><p class="lede">会员可获得更高的财经问答额度、个性化个股分析能力，以及每日 1 支股票分析报告的邮箱推送。</p><div class="hero-actions"><a class="secondary-button" href="#memberAsk">问一个财经问题</a><a class="link-button" href="#subscribe">邮箱订阅报告</a></div></div>
+        <div class="query-panel"><p class="section-kicker">权益概览</p><div class="market-board member-benefits"><div class="metric"><span>免费问答</span><strong>1 次/日</strong></div><div class="metric"><span>会员问答</span><strong>5 次/日</strong></div><div class="metric"><span>免费选股</span><strong>1 次/日</strong></div><div class="metric"><span>会员选股</span><strong>5 次/日</strong></div></div></div>
+      </section>
+
+      <section id="memberAsk" class="member-service-section">
+        <div><p class="section-kicker">财经问答</p><h2>问一个财经股票相关的问题</h2><p class="lede">后台预留 OpenClaw / OpenAI Agent / MCP 工具链接口，可结合行情、公告、新闻、搜索和舆情信息回答宽泛财经问题。</p></div>
+        <form id="askForm" class="member-panel"><label for="askInput">你的问题</label><textarea id="askInput" rows="5" placeholder="例如：A股现在更适合看成长还是红利？新能源车产业链最近怎么看？"></textarea><div class="quota-strip dialog-quota"><span>普通问答 <strong id="freeAskQuota">1</strong>/1</span><span>会员问答 <strong id="paidAskQuota">5</strong>/5</span></div><button id="askSubmit" type="submit">提交问题</button><div id="askAnswer" class="ask-answer">AI 回答会显示在这里。</div></form>
+      </section>
+
+      <section class="search-links-section" aria-label="OpenClaw 财经问答搜索入口">
+        <div class="section-head">
+          <div>
+            <p class="section-kicker">OpenClaw Search</p>
+            <h2>财经问答检索入口</h2>
+            <p>针对财经问题生成多搜索引擎入口，帮助 AI 回答前交叉核验政策、新闻、行业和市场观点。</p>
+          </div>
+          <span class="status-badge">搜索入口</span>
+        </div>
+        <div id="questionSearchLinks" class="search-link-grid" aria-live="polite"></div>
+      </section>
+
+      <section id="stockPicker" class="stock-picker-section">
+        <div class="section-head"><div><p class="section-kicker">Quant Screener</p><h2>会员量化选股</h2><p class="lede">根据市值、估值、盈利质量、动量和行业偏好做简单筛选，生成候选股票池供后续 AI 深度分析。</p></div><span class="status-badge">会员功能</span></div>
+        <form id="stockPickerForm" class="screener-panel" aria-label="会员量化选股条件">
+          <div class="quota-strip screener-quota"><span>普通选股 <strong id="freeScreenerQuota">1</strong>/1</span><span>会员选股 <strong id="paidScreenerQuota">5</strong>/5</span></div>
+          <label for="screenerMarketCap">市值范围<select id="screenerMarketCap"><option value="large">大市值稳健</option><option value="mid">中等市值成长</option><option value="small">小市值高弹性</option></select></label>
+          <label for="screenerValuation">估值条件<select id="screenerValuation"><option value="low">低估值</option><option value="reasonable">估值合理</option><option value="growth">成长溢价</option></select></label>
+          <label for="screenerProfit">盈利质量<select id="screenerProfit"><option value="cashflow">现金流稳定</option><option value="roe">ROE 较高</option><option value="turnaround">盈利改善</option></select></label>
+          <label for="screenerMomentum">近 20 日表现<select id="screenerMomentum"><option value="steady">走势稳健</option><option value="breakout">放量突破</option><option value="pullback">回调企稳</option></select></label>
+          <label for="screenerIndustry">行业偏好<select id="screenerIndustry"><option value="all">不限行业</option><option value="dividend">高股息/央国企</option><option value="tech">科技成长</option><option value="consumer">消费医药</option></select></label>
+          <button type="submit">生成候选池</button>
+        </form>
+        <div id="screenerResults" class="screener-results" aria-live="polite"></div>
+      </section>
+
+      <section id="subscribe" class="subscribe-section">
+        <div><p class="section-kicker">邮件订阅</p><h2>每天推送 1 支股票的分析报告到邮箱</h2><p class="lede">仅限付费用户订阅。后端可以定时选择股票池中的 1 支股票，生成报告后发送到邮箱。</p></div>
+        <form id="subscribeForm" class="subscribe-panel"><label for="subscribeEmail">邮箱地址</label><div class="subscribe-row"><input id="subscribeEmail" type="email" placeholder="name@example.com" autocomplete="email" /><button type="submit">开通订阅</button></div><p class="helper-text">订阅后系统会每天推送 1 支股票分析报告，支持取消订阅。</p></form>
+      </section>
+
+      <section id="pricing" class="pricing-section"><div><p class="section-kicker">会员权益</p><h2>先验证付费价值，再扩展小程序</h2></div><div class="pricing-grid"><article class="plan-card"><h3>免费用户</h3><p class="price">0 元</p><p>每天 3 次标准报告，1 次财经问答，1 次量化选股，适合轻量查询和体验。</p></article><article class="plan-card featured"><h3>会员用户</h3><p class="price">待定</p><p>每天 10 次报告，5 次财经问答，5 次量化选股，支持持仓占比、盈亏比例和邮件订阅。</p></article></div></section>
+
+      <footer id="compliance" class="site-footer"><p>合规提示：本服务由 AI 基于公开信息和第三方数据自动生成内容，仅用于信息整理和学习参考，不构成任何投资建议、收益承诺或交易依据。证券市场有风险，投资需谨慎。</p></footer>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
+
+

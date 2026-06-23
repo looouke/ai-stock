@@ -1,0 +1,286 @@
+from fastapi import APIRouter, Header, HTTPException, Query
+
+from app.models.schemas import (
+    AdminAgentSettings,
+    AdminAgentStatus,
+    AdminAgentTaskPromptResponse,
+    AdminAIContentCreate,
+    AdminAIContentGenerateRequest,
+    AdminAIContentItem,
+    AdminAIContentResponse,
+    AdminAIContentUpdate,
+    AdminCalendarActionResponse,
+    AdminCalendarBulkAction,
+    AdminCalendarCollectionSettings,
+    AdminCalendarNewsItem,
+    AdminCalendarNewsResponse,
+    AdminCalendarNewsUpdate,
+    CalendarSummary,
+)
+from app.core.config import settings
+from app.agents.openclaw_client import OpenClawAgentClient
+from app.routers.calendar import service as calendar_service
+from app.services.admin_content_service import AdminContentService
+
+router = APIRouter()
+content_service = AdminContentService()
+calendar_service.set_content_service(content_service)
+
+
+def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
+    if x_admin_token not in {"dev-admin", "admin"}:
+        raise HTTPException(status_code=401, detail="Admin permission required")
+
+
+@router.get("/agent/settings", response_model=AdminAgentSettings)
+async def get_agent_settings(
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAgentSettings:
+    require_admin(x_admin_token)
+    return content_service.get_agent_settings()
+
+
+@router.put("/agent/settings", response_model=AdminAgentSettings)
+async def update_agent_settings(
+    payload: AdminAgentSettings,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAgentSettings:
+    require_admin(x_admin_token)
+    return content_service.update_agent_settings(payload)
+
+
+@router.get("/agent/status", response_model=AdminAgentStatus)
+async def get_agent_status(
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAgentStatus:
+    require_admin(x_admin_token)
+    return await content_service.check_agent_status()
+
+
+@router.get("/agent/task-prompts", response_model=AdminAgentTaskPromptResponse)
+async def get_agent_task_prompts(
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAgentTaskPromptResponse:
+    require_admin(x_admin_token)
+    return content_service.list_agent_task_prompts()
+
+
+@router.put("/agent/task-prompts", response_model=AdminAgentTaskPromptResponse)
+async def update_agent_task_prompts(
+    payload: AdminAgentTaskPromptResponse,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAgentTaskPromptResponse:
+    require_admin(x_admin_token)
+    return content_service.update_agent_task_prompts(payload)
+
+
+@router.get("/ai-content", response_model=AdminAIContentResponse)
+async def list_ai_content(
+    module: str | None = None,
+    status: str | None = None,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAIContentResponse:
+    require_admin(x_admin_token)
+    return content_service.list_ai_content(module=module, status=status)
+
+
+@router.post("/ai-content/generate-sample", response_model=AdminAIContentItem)
+async def generate_sample_ai_content(
+    payload: AdminAIContentGenerateRequest,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAIContentItem:
+    require_admin(x_admin_token)
+    return await content_service.generate_sample_ai_content(payload)
+
+
+@router.post("/ai-content", response_model=AdminAIContentItem)
+async def create_ai_content(
+    payload: AdminAIContentCreate,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAIContentItem:
+    require_admin(x_admin_token)
+    return content_service.add_agent_output(
+        module=payload.module,
+        title=payload.title,
+        summary=payload.summary,
+        body=payload.body,
+        target_ref=payload.target_ref,
+        task_name=payload.task_name,
+        risk_level=payload.risk_level,
+    )
+
+
+@router.patch("/ai-content/{item_id}", response_model=AdminAIContentItem)
+async def update_ai_content(
+    item_id: str,
+    payload: AdminAIContentUpdate,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAIContentItem:
+    require_admin(x_admin_token)
+    try:
+        return content_service.update_ai_content(item_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="AI content item not found") from exc
+
+
+@router.post("/ai-content/publish", response_model=AdminCalendarActionResponse)
+async def publish_ai_content(
+    payload: AdminCalendarBulkAction,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarActionResponse:
+    require_admin(x_admin_token)
+    return content_service.publish_ai_content(payload)
+
+
+@router.post("/ai-content/unpublish", response_model=AdminCalendarActionResponse)
+async def unpublish_ai_content(
+    payload: AdminCalendarBulkAction,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarActionResponse:
+    require_admin(x_admin_token)
+    return content_service.unpublish_ai_content(payload)
+
+
+@router.post("/ai-content/auto-review", response_model=AdminCalendarActionResponse)
+async def auto_review_ai_content(
+    module: str | None = None,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarActionResponse:
+    require_admin(x_admin_token)
+    return content_service.auto_review_ai_content(module=module)
+
+
+@router.post("/calendar/collect", response_model=AdminCalendarNewsResponse)
+async def collect_calendar_news(
+    date: str = Query(..., description="Event date in YYYY-MM-DD"),
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarNewsResponse:
+    require_admin(x_admin_token)
+    return await calendar_service.collect_for_review(date)
+
+
+@router.post("/calendar/events/extract", response_model=AdminCalendarNewsResponse)
+async def extract_calendar_events(
+    date: str = Query(..., description="Event date in YYYY-MM-DD"),
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarNewsResponse:
+    require_admin(x_admin_token)
+    return await calendar_service.extract_events_for_review(date)
+
+
+@router.get("/calendar/settings", response_model=AdminCalendarCollectionSettings)
+async def get_calendar_settings(
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarCollectionSettings:
+    require_admin(x_admin_token)
+    return calendar_service.get_collection_settings()
+
+
+@router.put("/calendar/settings", response_model=AdminCalendarCollectionSettings)
+async def update_calendar_settings(
+    payload: AdminCalendarCollectionSettings,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarCollectionSettings:
+    require_admin(x_admin_token)
+    return calendar_service.update_collection_settings(payload)
+
+
+@router.get("/calendar/news", response_model=AdminCalendarNewsResponse)
+async def list_calendar_news(
+    date: str = Query(..., description="Event date in YYYY-MM-DD"),
+    status: str | None = None,
+    source_name: str | None = None,
+    item_kind: str | None = None,
+    q: str | None = None,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarNewsResponse:
+    require_admin(x_admin_token)
+    return calendar_service.list_review_items(
+        date,
+        status=status,
+        source_name=source_name,
+        query=q,
+        item_kind=item_kind,
+    )
+
+
+@router.patch("/calendar/news/{item_id}", response_model=AdminCalendarNewsItem)
+async def update_calendar_news(
+    item_id: str,
+    payload: AdminCalendarNewsUpdate,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarNewsItem:
+    require_admin(x_admin_token)
+    try:
+        return calendar_service.update_review_item(item_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="News item not found") from exc
+
+
+@router.post("/calendar/news/publish", response_model=AdminCalendarActionResponse)
+async def publish_calendar_news(
+    payload: AdminCalendarBulkAction,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarActionResponse:
+    require_admin(x_admin_token)
+    return calendar_service.publish_items(payload)
+
+
+@router.post("/calendar/news/unpublish", response_model=AdminCalendarActionResponse)
+async def unpublish_calendar_news(
+    payload: AdminCalendarBulkAction,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarActionResponse:
+    require_admin(x_admin_token)
+    return calendar_service.unpublish_items(payload)
+
+
+@router.post("/calendar/news/delete", response_model=AdminCalendarActionResponse)
+async def delete_calendar_news(
+    payload: AdminCalendarBulkAction,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarActionResponse:
+    require_admin(x_admin_token)
+    return calendar_service.delete_items(payload)
+
+
+@router.post("/calendar/auto-review", response_model=AdminCalendarActionResponse)
+async def auto_review_calendar_news(
+    date: str = Query(..., description="Event date in YYYY-MM-DD"),
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarActionResponse:
+    require_admin(x_admin_token)
+    return await calendar_service.auto_review(date)
+
+
+@router.post("/calendar/summary/generate", response_model=CalendarSummary)
+async def generate_calendar_summary(
+    date: str = Query(..., description="Event date in YYYY-MM-DD"),
+    x_admin_token: str | None = Header(default=None),
+) -> CalendarSummary:
+    require_admin(x_admin_token)
+    return await calendar_service.generate_summary(date)
+
+
+@router.get("/openclaw/status")
+async def get_openclaw_status(
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, str | bool]:
+    require_admin(x_admin_token)
+    if not settings.openclaw_endpoint:
+        return {"configured": False, "ok": False, "message": "OPENCLAW_ENDPOINT is not configured"}
+    client = OpenClawAgentClient(
+        settings.openclaw_endpoint,
+        api_key=settings.openclaw_api_key,
+        timeout_seconds=min(settings.openclaw_timeout_seconds, 15),
+    )
+    try:
+        await client.run_task(
+            "health_check",
+            input_payload={"ping": "hello"},
+            output_schema={"status": "string"},
+            tools=[],
+        )
+    except Exception as exc:
+        return {"configured": True, "ok": False, "message": str(exc)}
+    return {"configured": True, "ok": True, "message": "OpenClaw endpoint responded"}

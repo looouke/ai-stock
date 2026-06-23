@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>注册 - 智研股票</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./index.html#top" aria-label="智研股票 AI 分析首页">
+        <span class="brand-mark">智</span>
+        <span>智研股票</span>
+      </a>
+      <div class="topbar-right">
+        <nav class="nav" aria-label="主导航">
+          <a href="./index.html">首页</a>
+          <a href="./calendar.html">日历</a>
+          <a href="./market.html">大盘</a>
+          <a href="./stock.html">个股</a>
+          <a href="./member.html">会员</a>
+        </nav>
+        <a class="ghost-button" href="./login.html">登录</a>
+        <a class="solid-button" href="./register.html" aria-current="page">注册</a>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="auth-page">
+        <div class="auth-copy">
+          <p class="eyebrow">Create Account</p>
+          <h1>注册账户</h1>
+          <p class="lede">创建账户后可获得免费查询额度，并为后续会员支付、邮箱订阅和小程序登录预留身份体系。</p>
+        </div>
+        <form id="registerForm" class="auth-panel" aria-label="注册表单">
+          <label for="registerEmail">邮箱</label>
+          <input id="registerEmail" type="email" autocomplete="email" placeholder="name@example.com" />
+          <label for="registerPassword">设置密码</label>
+          <input id="registerPassword" type="password" autocomplete="new-password" placeholder="至少 6 位" />
+          <label for="registerConfirm">确认密码</label>
+          <input id="registerConfirm" type="password" autocomplete="new-password" placeholder="再次输入密码" />
+          <label class="check-row consent-row"><input id="registerConsent" type="checkbox" /> <span>我已了解 AI 分析仅供参考，不构成投资建议。</span></label>
+          <button type="submit">创建账户</button>
+          <div id="registerMessage" class="auth-message">注册后默认获得免费用户额度。</div>
+        </form>
+      </section>
+
+      <footer id="compliance" class="site-footer">
+        <p>合规提示：注册和会员服务不代表平台提供投资顾问服务，所有 AI 内容仅用于信息整理和学习参考，不构成任何投资建议、收益承诺或交易依据。</p>
+      </footer>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

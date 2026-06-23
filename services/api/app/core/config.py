@@ -1,0 +1,45 @@
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def load_local_env() -> None:
+    env_path = Path(__file__).resolve().parents[2] / ".env"
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+load_local_env()
+
+
+@dataclass(frozen=True)
+class Settings:
+    analysis_provider: str = os.getenv("ANALYSIS_PROVIDER", "mock")
+    openclaw_endpoint: str | None = os.getenv("OPENCLAW_ENDPOINT")
+    openclaw_api_key: str | None = os.getenv("OPENCLAW_API_KEY")
+    openclaw_timeout_seconds: float = float(os.getenv("OPENCLAW_TIMEOUT_SECONDS", "90"))
+    openclaw_report_task: str = os.getenv("OPENCLAW_REPORT_TASK", "stock_analysis_report")
+    openclaw_question_task: str = os.getenv("OPENCLAW_QUESTION_TASK", "financial_question_answer")
+    openclaw_calendar_task: str = os.getenv("OPENCLAW_CALENDAR_TASK", "calendar_news_collect")
+    openclaw_calendar_summary_task: str = os.getenv("OPENCLAW_CALENDAR_SUMMARY_TASK", "calendar_summary_generate")
+    tavily_api_key: str | None = os.getenv("TAVILY_API_KEY")
+    baidu_search_api_key: str | None = os.getenv("BAIDU_SEARCH_API_KEY")
+    baidu_search_endpoint: str = os.getenv(
+        "BAIDU_SEARCH_ENDPOINT",
+        "https://qianfan.baidubce.com/v2/ai_search/chat/completions",
+    )
+    calendar_news_provider: str = os.getenv("CALENDAR_NEWS_PROVIDER", "mock")
+    free_daily_limit: int = int(os.getenv("FREE_DAILY_LIMIT", "3"))
+    paid_daily_limit: int = int(os.getenv("PAID_DAILY_LIMIT", "10"))
+
+
+settings = Settings()

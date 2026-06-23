@@ -1,0 +1,31 @@
+services/api/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.python-version
+.venv/
+venv/
+env/
+api-bridge/.venv/
+
+# Node / frontend
+node_modules/
+dist/
+build/
+.vite/
+.cache/
+
+# Logs and local runtime files
+*.log
+logs/
+*.tmp
+*.temp
+api-bridge/.daemon.*
+.DS_Store
+Thumbs.db
+
+# Local editor and OS metadata
+.idea/
+.vscode/

@@ -1,0 +1,980 @@
+(function () {
+  const API_BASE = "http://127.0.0.1:8000/api/admin";
+  let latestItems = [];
+  let latestEvents = [];
+  let latestAIContent = [];
+  let latestTaskPrompts = [];
+
+  const $ = (selector) => document.querySelector(selector);
+
+  const escapeHtml = (value) => String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+  const adminHeaders = () => ({
+    "Content-Type": "application/json",
+    "X-Admin-Token": $("#adminToken")?.value || "dev-admin"
+  });
+
+  const todayKey = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  };
+
+  const statusLabel = {
+    draft: "待审核",
+    published: "已上架",
+    offline: "已下架"
+  };
+
+  function getDateValue() {
+    return $("#adminCalendarDate")?.value.trim() || todayKey();
+  }
+
+  function setStatus(text) {
+    const node = $("#adminCalendarStatus");
+    if (node) node.textContent = text;
+  }
+
+  function setEventStatus(text) {
+    const node = $("#adminCalendarEventStatus");
+    if (node) node.textContent = text;
+  }
+
+  async function request(path, options = {}) {
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: { ...adminHeaders(), ...(options.headers || {}) },
+      cache: "no-store"
+    });
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(text || `请求失败 ${response.status}`);
+    }
+    return response.json();
+  }
+
+  function selectedIds() {
+    return Array.from(document.querySelectorAll("[data-admin-news-check]:checked"))
+      .map((item) => item.value);
+  }
+
+  function selectedEventIds() {
+    return Array.from(document.querySelectorAll("[data-admin-event-check]:checked"))
+      .map((item) => item.value);
+  }
+
+  function calendarItemChecks() {
+    return Array.from(document.querySelectorAll("[data-admin-news-check]"));
+  }
+
+  function calendarEventChecks() {
+    return Array.from(document.querySelectorAll("[data-admin-event-check]"));
+  }
+
+  function updateCalendarSelectAllState() {
+    const selectAll = $("#adminCalendarSelectAll");
+    if (!selectAll) return;
+    const checks = calendarItemChecks();
+    const checkedCount = checks.filter((item) => item.checked).length;
+    selectAll.checked = checks.length > 0 && checkedCount === checks.length;
+    selectAll.indeterminate = checkedCount > 0 && checkedCount < checks.length;
+    selectAll.disabled = checks.length === 0;
+  }
+
+  function setCalendarSelection(checked) {
+    calendarItemChecks().forEach((item) => {
+      item.checked = checked;
+    });
+    updateCalendarSelectAllState();
+  }
+
+  function updateCalendarEventSelectAllState() {
+    const selectAll = $("#adminCalendarEventSelectAll");
+    if (!selectAll) return;
+    const checks = calendarEventChecks();
+    const checkedCount = checks.filter((item) => item.checked).length;
+    selectAll.checked = checks.length > 0 && checkedCount === checks.length;
+    selectAll.indeterminate = checkedCount > 0 && checkedCount < checks.length;
+    selectAll.disabled = checks.length === 0;
+  }
+
+  function setCalendarEventSelection(checked) {
+    calendarEventChecks().forEach((item) => {
+      item.checked = checked;
+    });
+    updateCalendarEventSelectAllState();
+  }
+
+  function collectFilters() {
+    const params = new URLSearchParams({ date: getDateValue() });
+    const status = $("#adminCalendarStatusFilter")?.value;
+    const source = $("#adminCalendarSourceFilter")?.value;
+    const query = $("#adminCalendarQuery")?.value.trim();
+    if (status) params.set("status", status);
+    if (source) params.set("source_name", source);
+    if (query) params.set("q", query);
+    params.set("item_kind", "news");
+    return params.toString();
+  }
+
+  function eventFilters() {
+    const params = new URLSearchParams({ date: $("#adminCalendarEventDate")?.value.trim() || getDateValue() });
+    const status = $("#adminCalendarEventStatusFilter")?.value;
+    const query = $("#adminCalendarEventQuery")?.value.trim();
+    if (status) params.set("status", status);
+    if (query) params.set("q", query);
+    params.set("item_kind", "event");
+    return params.toString();
+  }
+
+  async function loadItems() {
+    setStatus("读取中");
+    try {
+      const data = await request(`/calendar/news?${collectFilters()}`);
+      latestItems = data.items || [];
+      renderSourceOptions(latestItems);
+      renderItems(latestItems);
+      setStatus(`${data.count} 条`);
+    } catch (error) {
+      setStatus("读取失败");
+      $("#adminCalendarList").innerHTML = `<div class="loading-line">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  async function loadEvents() {
+    const list = $("#adminCalendarEventList");
+    if (!list) return;
+    setEventStatus("读取中");
+    try {
+      const data = await request(`/calendar/news?${eventFilters()}`);
+      latestEvents = data.items || [];
+      renderEventItems(latestEvents);
+      setEventStatus(`${data.count} 条`);
+    } catch (error) {
+      setEventStatus("读取失败");
+      list.innerHTML = `<div class="loading-line">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function numberValue(selector, fallback) {
+    const value = Number($(selector)?.value);
+    return Number.isFinite(value) ? value : fallback;
+  }
+
+  function setSettingsStatus(text) {
+    const node = $("#adminSettingsStatus");
+    if (node) node.textContent = text;
+  }
+
+  function setAgentStatus(text) {
+    const node = $("#adminAgentStatus");
+    if (node) node.textContent = text;
+  }
+
+  function setAIContentStatus(text) {
+    const node = $("#adminAIContentStatus");
+    if (node) node.textContent = text;
+  }
+
+  function setTaskPromptStatus(text) {
+    const node = $("#adminTaskPromptStatus");
+    if (node) node.textContent = text;
+  }
+
+  function displayCalendarSource(sourceName) {
+    const source = String(sourceName || "").trim();
+    const normalized = source.toLowerCase().replace(/_/g, "-");
+    const agentInternalSources = new Set([
+      "agent",
+      "agent 智能体补充",
+      "agent 输出池",
+      "baidu-search",
+      "duckduckgo-search",
+      "news-search",
+      "web-search",
+      "calendar-search",
+      "announcement-search",
+      "exchange-search",
+      "picoclaw",
+      "picoclaw api bridge",
+      "picoclaw-api-bridge",
+      "openclaw"
+    ]);
+    if (!source || agentInternalSources.has(normalized) || normalized.includes("picoclaw") || normalized.startsWith("agent ")) {
+      return "PicoClaw 智能体";
+    }
+    if (normalized.endsWith("-search") && !["tavily-search", "baidu-ai-search"].includes(normalized)) {
+      return "PicoClaw 智能体";
+    }
+    return source;
+  }
+
+  function readSettingsForm() {
+    const collectionQuery = $("#settingCollectionQuery")?.value.trim() || "{date} A股 财经新闻 宏观政策 交易所公告 股市 收盘分析 重要事项";
+    return {
+      tavily_enabled: Boolean($("#settingTavilyEnabled")?.checked),
+      baidu_enabled: Boolean($("#settingBaiduEnabled")?.checked),
+      agent_enabled: Boolean($("#settingAgentEnabled")?.checked),
+      collection_query_template: collectionQuery,
+      tavily_query_template: collectionQuery,
+      baidu_query_template: `搜索${collectionQuery}，返回重要新闻来源`,
+      agent_query_template: $("#settingAgentQuery")?.value.trim() || "{date} A股 财经日历 宏观数据 政策 交易所公告 公司新闻 市场要闻",
+      dedupe_enabled: Boolean($("#settingDedupeEnabled")?.checked),
+      dedupe_strategy: $("#settingDedupeStrategy")?.value || "url_or_title",
+      max_results_per_source: numberValue("#settingMaxResults", 8),
+      auto_review_limit: numberValue("#settingAutoLimit", 6),
+      min_importance: numberValue("#settingMinImportance", 3),
+      min_source_quality: $("#settingMinSourceQuality")?.value || "aggregated",
+      min_title_length: numberValue("#settingMinTitleLength", 8),
+      require_source_url: Boolean($("#settingRequireUrl")?.checked)
+    };
+  }
+
+  function renderSettings(settings) {
+    if ($("#settingTavilyEnabled")) $("#settingTavilyEnabled").checked = Boolean(settings.tavily_enabled);
+    if ($("#settingBaiduEnabled")) $("#settingBaiduEnabled").checked = Boolean(settings.baidu_enabled);
+    if ($("#settingAgentEnabled")) $("#settingAgentEnabled").checked = Boolean(settings.agent_enabled);
+    if ($("#settingCollectionQuery")) {
+      $("#settingCollectionQuery").value = settings.collection_query_template || settings.tavily_query_template || "";
+    }
+    if ($("#settingAgentQuery")) {
+      $("#settingAgentQuery").value = settings.agent_query_template || "{date} A股 财经日历 宏观数据 政策 交易所公告 公司新闻 市场要闻";
+    }
+    if ($("#settingDedupeEnabled")) $("#settingDedupeEnabled").checked = settings.dedupe_enabled !== false;
+    if ($("#settingDedupeStrategy")) $("#settingDedupeStrategy").value = settings.dedupe_strategy || "url_or_title";
+    if ($("#settingMaxResults")) $("#settingMaxResults").value = settings.max_results_per_source || 8;
+    if ($("#settingAutoLimit")) $("#settingAutoLimit").value = settings.auto_review_limit || 6;
+    if ($("#settingMinImportance")) $("#settingMinImportance").value = settings.min_importance || 3;
+    if ($("#settingMinSourceQuality")) $("#settingMinSourceQuality").value = settings.min_source_quality || "aggregated";
+    if ($("#settingMinTitleLength")) $("#settingMinTitleLength").value = settings.min_title_length || 8;
+    if ($("#settingRequireUrl")) $("#settingRequireUrl").checked = Boolean(settings.require_source_url);
+  }
+
+  async function loadSettings() {
+    if (!$("#collectionSettings")) return;
+    setSettingsStatus("读取中");
+    try {
+      const settings = await request("/calendar/settings");
+      renderSettings(settings);
+      setSettingsStatus("已读取");
+    } catch (error) {
+      setSettingsStatus("读取失败");
+    }
+  }
+
+  async function saveSettings() {
+    setSettingsStatus("保存中");
+    try {
+      const settings = await request("/calendar/settings", {
+        method: "PUT",
+        body: JSON.stringify(readSettingsForm())
+      });
+      renderSettings(settings);
+      setSettingsStatus("已保存");
+    } catch (error) {
+      setSettingsStatus("保存失败");
+    }
+  }
+
+  function readAgentSettingsForm() {
+    return {
+      enabled: Boolean($("#agentEnabled")?.checked),
+      provider: $("#agentProvider")?.value || "openclaw",
+      endpoint: $("#agentEndpoint")?.value.trim() || "",
+      api_key: $("#agentApiKey")?.value.trim() || "",
+      timeout_seconds: numberValue("#agentTimeout", 90),
+      calendar_collect_task: $("#agentCalendarCollectTask")?.value.trim() || "calendar_news_collect",
+      calendar_summary_task: $("#agentCalendarSummaryTask")?.value.trim() || "calendar_summary_generate",
+      market_analysis_task: $("#agentMarketTask")?.value.trim() || "market_analysis",
+      stock_analysis_task: $("#agentStockTask")?.value.trim() || "stock_analysis_report",
+      question_answer_task: $("#agentQuestionTask")?.value.trim() || "financial_question_answer",
+      stock_screening_task: $("#agentScreeningTask")?.value.trim() || "stock_screening"
+    };
+  }
+
+  function renderAgentSettings(settings) {
+    if ($("#agentEnabled")) $("#agentEnabled").checked = Boolean(settings.enabled);
+    if ($("#agentProvider")) $("#agentProvider").value = settings.provider || "openclaw";
+    if ($("#agentEndpoint")) $("#agentEndpoint").value = settings.endpoint || "";
+    if ($("#agentApiKey")) $("#agentApiKey").value = settings.api_key || "";
+    if ($("#agentTimeout")) $("#agentTimeout").value = settings.timeout_seconds || 90;
+    if ($("#agentCalendarCollectTask")) $("#agentCalendarCollectTask").value = settings.calendar_collect_task || "calendar_news_collect";
+    if ($("#agentCalendarSummaryTask")) $("#agentCalendarSummaryTask").value = settings.calendar_summary_task || "calendar_summary_generate";
+    if ($("#agentMarketTask")) $("#agentMarketTask").value = settings.market_analysis_task || "market_analysis";
+    if ($("#agentStockTask")) $("#agentStockTask").value = settings.stock_analysis_task || "stock_analysis_report";
+    if ($("#agentQuestionTask")) $("#agentQuestionTask").value = settings.question_answer_task || "financial_question_answer";
+    if ($("#agentScreeningTask")) $("#agentScreeningTask").value = settings.stock_screening_task || "stock_screening";
+    updateAgentProviderHint();
+  }
+
+  function updateAgentProviderHint() {
+    const provider = $("#agentProvider")?.value || "openclaw";
+    const endpoint = $("#agentEndpoint");
+    const hint = $("#agentProviderHint");
+    const hints = {
+      picoclaw_bridge: {
+        placeholder: "http://你的机器:8765/task",
+        text: "PicoClaw API Bridge 走 HTTP POST /task，推荐用于网站后台对接；API Key 填 Bridge 的 Bearer token。"
+      },
+      picoclaw: {
+        placeholder: "ws://你的机器:18790/pico",
+        text: "PicoClaw Gateway WebSocket 直接连接 Pico Channel，需要 Gateway 开启 pico 通道；若不稳定，建议改用 API Bridge。"
+      },
+      openclaw: {
+        placeholder: "http://127.0.0.1:9000/run",
+        text: "OpenClaw/HTTP Agent 需要提供可接收 task/input/output_schema 的任务执行 HTTP 地址。"
+      }
+    };
+    const item = hints[provider] || {
+      placeholder: "http://127.0.0.1:9000/run",
+      text: "Dify/Coze/自定义 HTTP API 需要提供任务执行地址，后续可按各平台协议增加专用适配器。"
+    };
+    if (endpoint) endpoint.placeholder = item.placeholder;
+    if (hint) hint.textContent = item.text;
+  }
+
+  async function loadAgentSettings() {
+    if (!$("#agentSettings")) return;
+    setAgentStatus("读取中");
+    try {
+      const settings = await request("/agent/settings");
+      renderAgentSettings(settings);
+      setAgentStatus("已读取");
+    } catch (error) {
+      setAgentStatus("读取失败");
+    }
+  }
+
+  async function saveAgentSettings() {
+    setAgentStatus("保存中");
+    try {
+      const settings = await request("/agent/settings", {
+        method: "PUT",
+        body: JSON.stringify(readAgentSettingsForm())
+      });
+      renderAgentSettings(settings);
+      setAgentStatus("已保存");
+    } catch (error) {
+      setAgentStatus("保存失败");
+    }
+  }
+
+  async function checkAgentStatus() {
+    setAgentStatus("检查中");
+    try {
+      const result = await request("/agent/status");
+      setAgentStatus(result.ok ? "连接正常" : result.message || "连接失败");
+    } catch (error) {
+      setAgentStatus("检查失败");
+    }
+  }
+
+  function renderTaskPrompts(items) {
+    const list = $("#agentTaskPromptList");
+    if (!list) return;
+    const filter = $("#taskPromptFilter")?.value || "";
+    const visibleItems = filter ? items.filter((item) => item.module === filter) : items;
+    if (!visibleItems.length) {
+      list.innerHTML = '<div class="loading-line">暂无任务 Prompt 配置。</div>';
+      return;
+    }
+    list.innerHTML = visibleItems.map((item) => {
+      const index = latestTaskPrompts.findIndex((entry) => entry.module === item.module);
+      const taskType = item.module === "calendar_event_extract" ? "事件提炼" : "任务配置";
+      return `
+      <article class="agent-task-card ${item.module === "calendar_event_extract" ? "featured-task-card" : ""}" data-task-prompt-index="${index}">
+        <div class="agent-task-card-head">
+          <div>
+            <strong>${escapeHtml(item.label || item.module)}</strong>
+            <span>${escapeHtml(item.module || "")} · ${escapeHtml(taskType)}</span>
+          </div>
+          <label class="check-row">
+            <input data-task-field="enabled" type="checkbox" ${item.enabled === false ? "" : "checked"} />
+            启用
+          </label>
+        </div>
+        <div class="agent-task-grid">
+          <label>
+            任务名
+            <input data-task-field="task_name" type="text" value="${escapeHtml(item.task_name || "")}" />
+          </label>
+          <label>
+            允许调用的 PicoClaw 技能
+            <input data-task-field="tools" type="text" value="${escapeHtml((item.tools || []).join(", "))}" placeholder="可留空，或填写 baidu-search, announcement-search" />
+          </label>
+          <label>
+            输出用途
+            <input data-task-field="output_usage" type="text" value="${escapeHtml(item.output_usage || "")}" />
+          </label>
+        </div>
+        <label>
+          Prompt / instructions
+          <textarea data-task-field="prompt">${escapeHtml(item.prompt || "")}</textarea>
+        </label>
+      </article>
+    `;
+    }).join("");
+  }
+
+  async function loadTaskPrompts() {
+    if (!$("#agentTaskPrompts")) return;
+    setTaskPromptStatus("读取中");
+    try {
+      const data = await request("/agent/task-prompts");
+      latestTaskPrompts = data.items || [];
+      renderTaskPrompts(latestTaskPrompts);
+      setTaskPromptStatus(`${data.count || latestTaskPrompts.length} 项`);
+    } catch (error) {
+      setTaskPromptStatus("读取失败");
+      const list = $("#agentTaskPromptList");
+      if (list) list.innerHTML = `<div class="loading-line">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function readTaskPromptCards() {
+    return Array.from(document.querySelectorAll("[data-task-prompt-index]")).map((card) => {
+      const index = Number(card.dataset.taskPromptIndex);
+      const original = latestTaskPrompts[index] || {};
+      const field = (name) => card.querySelector(`[data-task-field="${name}"]`);
+      const toolsValue = field("tools")?.value || "";
+      return {
+        module: original.module || "",
+        label: original.label || original.module || "",
+        task_name: field("task_name")?.value.trim() || original.task_name || "",
+        tools: toolsValue.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean),
+        prompt: field("prompt")?.value.trim() || "",
+        output_usage: field("output_usage")?.value.trim() || "",
+        enabled: Boolean(field("enabled")?.checked)
+      };
+    });
+  }
+
+  async function saveTaskPrompts() {
+    setTaskPromptStatus("保存中");
+    try {
+      const data = await request("/agent/task-prompts", {
+        method: "PUT",
+        body: JSON.stringify({
+          count: latestTaskPrompts.length,
+          items: readTaskPromptCards()
+        })
+      });
+      latestTaskPrompts = data.items || [];
+      renderTaskPrompts(latestTaskPrompts);
+      setTaskPromptStatus("已保存");
+    } catch (error) {
+      setTaskPromptStatus("保存失败");
+    }
+  }
+
+  function renderSourceOptions(items) {
+    const select = $("#adminCalendarSourceFilter");
+    if (!select) return;
+    const current = select.value;
+    const sources = ["Tavily 新闻搜索", "百度 AI 搜索", "PicoClaw 智能体"];
+    select.innerHTML = '<option value="">全部来源</option>' + sources.map((source) => (
+      `<option value="${escapeHtml(source)}">${escapeHtml(source)}</option>`
+    )).join("");
+    select.value = sources.includes(current) ? current : "";
+  }
+
+  function displayReviewItemSource(item) {
+    if (item?.item_kind === "event") {
+      return "日历事件";
+    }
+    return displayCalendarSource(item?.source_name);
+  }
+
+  function renderItems(items) {
+    const list = $("#adminCalendarList");
+    if (!list) return;
+    if (!items.length) {
+      list.innerHTML = '<div class="loading-line">暂无内容。可以先点击“采集原始新闻”，再点击“生成日历事件”。</div>';
+      updateCalendarSelectAllState();
+      return;
+    }
+
+    list.innerHTML = items.map((item) => `
+      <article class="admin-news-item" data-admin-news-id="${escapeHtml(item.id)}">
+        <label class="admin-check">
+          <input type="checkbox" data-admin-news-check value="${escapeHtml(item.id)}" />
+        </label>
+        <div class="admin-news-edit">
+          <input data-field="title" type="text" value="${escapeHtml(item.title)}" />
+          <input data-field="source_url" type="text" value="${escapeHtml(item.source_url || "")}" placeholder="新闻链接" />
+          <textarea data-field="summary">${escapeHtml(item.summary)}</textarea>
+        </div>
+        <div class="admin-news-meta">
+          <strong>${escapeHtml(displayReviewItemSource(item))}</strong>
+          <span class="admin-status ${escapeHtml(item.item_kind === "event" ? "published" : "")}">${escapeHtml(item.item_kind === "event" ? "日历事件" : "原始新闻")}</span>
+          <span class="admin-status ${escapeHtml(item.status)}">${escapeHtml(statusLabel[item.status] || item.status)}</span>
+          <span>${escapeHtml(item.date)} ${escapeHtml(item.time)}</span>
+          <span>${escapeHtml((item.tags || []).join(" / "))}</span>
+        </div>
+        <div class="admin-row-actions">
+          <button type="button" data-admin-save="${escapeHtml(item.id)}">保存</button>
+          <button type="button" data-admin-publish="${escapeHtml(item.id)}">上架</button>
+          <button type="button" data-admin-unpublish="${escapeHtml(item.id)}">下架</button>
+          <button class="danger-button" type="button" data-admin-delete="${escapeHtml(item.id)}">删除</button>
+        </div>
+      </article>
+    `).join("");
+    updateCalendarSelectAllState();
+  }
+
+  function confidenceLabel(value) {
+    return {
+      high: "高",
+      medium: "中",
+      low: "低"
+    }[value] || "中";
+  }
+
+  function sourceQualityLabel(value) {
+    return {
+      official: "官方来源",
+      professional: "专业媒体",
+      aggregated: "搜索/智能体聚合",
+      unverified: "待核验来源"
+    }[value] || "搜索/智能体聚合";
+  }
+
+  function renderEventItems(items) {
+    const list = $("#adminCalendarEventList");
+    if (!list) return;
+    if (!items.length) {
+      list.innerHTML = '<div class="loading-line">暂无日历事件。可以先在财经日历新闻管理中采集原始新闻，再点击“生成日历事件”。</div>';
+      updateCalendarEventSelectAllState();
+      return;
+    }
+
+    list.innerHTML = items.map((item) => `
+      <article class="admin-news-item admin-event-item" data-admin-event-id="${escapeHtml(item.id)}">
+        <label class="admin-check">
+          <input type="checkbox" data-admin-event-check value="${escapeHtml(item.id)}" />
+        </label>
+        <div class="admin-news-edit">
+          <div class="event-inline-grid">
+            <input data-event-field="time" type="text" value="${escapeHtml(item.time)}" placeholder="时间" />
+            <input data-event-field="category" type="text" value="${escapeHtml(item.category || "market")}" placeholder="分类" />
+          </div>
+          <input data-event-field="title" type="text" value="${escapeHtml(item.title)}" />
+          <textarea data-event-field="summary">${escapeHtml(item.summary)}</textarea>
+          <input data-event-field="source_url" type="text" value="${escapeHtml(item.source_url || "")}" placeholder="来源链接" />
+        </div>
+        <div class="admin-news-meta event-score-panel">
+          <strong>${escapeHtml(statusLabel[item.status] || item.status)}</strong>
+          <label>重要性
+            <select data-event-field="importance">
+              ${[5, 4, 3, 2, 1].map((level) => `<option value="${level}" ${Number(item.importance) === level ? "selected" : ""}>${level} 星</option>`).join("")}
+            </select>
+          </label>
+          <label>可信度
+            <select data-event-field="confidence">
+              ${["high", "medium", "low"].map((level) => `<option value="${level}" ${item.confidence === level ? "selected" : ""}>${confidenceLabel(level)}</option>`).join("")}
+            </select>
+          </label>
+          <label>影响
+            <select data-event-field="impact">
+              ${["positive", "neutral", "negative"].map((impact) => `<option value="${impact}" ${item.impact === impact ? "selected" : ""}>${impact}</option>`).join("")}
+            </select>
+          </label>
+          <label>来源数
+            <input data-event-field="source_count" type="number" min="0" value="${escapeHtml(item.source_count ?? 1)}" />
+          </label>
+          <label>来源质量
+            <select data-event-field="source_quality">
+              ${["official", "professional", "aggregated", "unverified"].map((quality) => `<option value="${quality}" ${(item.source_quality || "aggregated") === quality ? "selected" : ""}>${sourceQualityLabel(quality)}</option>`).join("")}
+            </select>
+          </label>
+          <span>${escapeHtml(item.source_name || "AI 事件提炼")}</span>
+          <span>${escapeHtml((item.tags || []).join(" / "))}</span>
+        </div>
+        <div class="admin-row-actions">
+          <button type="button" data-event-save="${escapeHtml(item.id)}">保存</button>
+          <button type="button" data-event-publish="${escapeHtml(item.id)}">上架</button>
+          <button type="button" data-event-unpublish="${escapeHtml(item.id)}">下架</button>
+          <button class="danger-button" type="button" data-event-delete="${escapeHtml(item.id)}">删除</button>
+        </div>
+      </article>
+    `).join("");
+    updateCalendarEventSelectAllState();
+  }
+
+  function aiContentFilters() {
+    const params = new URLSearchParams();
+    const module = $("#aiContentModuleFilter")?.value;
+    const status = $("#aiContentStatusFilter")?.value;
+    if (module) params.set("module", module);
+    if (status) params.set("status", status);
+    const query = params.toString();
+    return query ? `?${query}` : "";
+  }
+
+  function selectedAIContentIds() {
+    return Array.from(document.querySelectorAll("[data-ai-content-check]:checked"))
+      .map((item) => item.value);
+  }
+
+  async function loadAIContent() {
+    const list = $("#adminAIContentList");
+    if (!list) return;
+    setAIContentStatus("读取中");
+    try {
+      const data = await request(`/ai-content${aiContentFilters()}`);
+      latestAIContent = data.items || [];
+      renderAIContent(latestAIContent);
+      setAIContentStatus(`${data.count} 条`);
+    } catch (error) {
+      setAIContentStatus("读取失败");
+      list.innerHTML = `<div class="loading-line">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  function renderAIContent(items) {
+    const list = $("#adminAIContentList");
+    if (!list) return;
+    if (!items.length) {
+      list.innerHTML = '<div class="loading-line">暂无 AI 内容草稿。可以先点击“生成测试草稿”。</div>';
+      return;
+    }
+    list.innerHTML = items.map((item) => `
+      <article class="admin-news-item" data-ai-content-id="${escapeHtml(item.id)}">
+        <label class="admin-check">
+          <input type="checkbox" data-ai-content-check value="${escapeHtml(item.id)}" />
+        </label>
+        <div class="admin-news-edit">
+          <input data-ai-field="title" type="text" value="${escapeHtml(item.title)}" />
+          <input data-ai-field="summary" type="text" value="${escapeHtml(item.summary)}" placeholder="前台摘要" />
+          <textarea data-ai-field="body">${escapeHtml(item.body)}</textarea>
+          <input data-ai-field="compliance_note" type="text" value="${escapeHtml(item.compliance_note || "")}" placeholder="审核备注" />
+        </div>
+        <div class="admin-news-meta">
+          <strong>${escapeHtml(moduleLabel(item.module))}</strong>
+          <span class="admin-status ${escapeHtml(item.status)}">${escapeHtml(statusLabel[item.status] || item.status)}</span>
+          <span>${escapeHtml(item.task_name || "未指定任务")}</span>
+          <span>${escapeHtml(item.target_ref || "无目标")}</span>
+          <span>风险：${escapeHtml(item.risk_level || "low")}</span>
+        </div>
+        <div class="admin-row-actions">
+          <button type="button" data-ai-save="${escapeHtml(item.id)}">保存</button>
+          <button type="button" data-ai-publish="${escapeHtml(item.id)}">上架</button>
+          <button type="button" data-ai-unpublish="${escapeHtml(item.id)}">下架</button>
+        </div>
+      </article>
+    `).join("");
+  }
+
+  function moduleLabel(module) {
+    return {
+      market: "大盘分析",
+      stock: "个股分析",
+      calendar: "财经日历",
+      question: "财经问答",
+      screening: "量化选股"
+    }[module] || module || "AI 内容";
+  }
+
+  async function generateAIContent() {
+    const module = $("#aiContentModuleFilter")?.value || "market";
+    const target = $("#aiContentTargetRef")?.value.trim() || "";
+    setAIContentStatus("生成中");
+    await request("/ai-content/generate-sample", {
+      method: "POST",
+      body: JSON.stringify({ module, target_ref: target })
+    });
+    await loadAIContent();
+  }
+
+  async function aiContentBulkAction(action, ids) {
+    if (!ids.length) {
+      setAIContentStatus("请先勾选 AI 内容");
+      return;
+    }
+    const path = action === "publish" ? "/ai-content/publish" : "/ai-content/unpublish";
+    const result = await request(path, {
+      method: "POST",
+      body: JSON.stringify({ ids })
+    });
+    setAIContentStatus(result.message);
+    await loadAIContent();
+  }
+
+  async function autoReviewAIContent() {
+    setAIContentStatus("自动审核中");
+    const module = $("#aiContentModuleFilter")?.value;
+    const suffix = module ? `?module=${encodeURIComponent(module)}` : "";
+    const result = await request(`/ai-content/auto-review${suffix}`, { method: "POST" });
+    setAIContentStatus(result.message);
+    await loadAIContent();
+  }
+
+  async function saveAIContent(itemId) {
+    const row = document.querySelector(`[data-ai-content-id="${CSS.escape(itemId)}"]`);
+    if (!row) return;
+    const payload = {};
+    row.querySelectorAll("[data-ai-field]").forEach((field) => {
+      payload[field.dataset.aiField] = field.value.trim();
+    });
+    await request(`/ai-content/${encodeURIComponent(itemId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    });
+    setAIContentStatus("已保存");
+    await loadAIContent();
+  }
+
+  async function collectNews() {
+    setStatus("采集中");
+    const params = new URLSearchParams({ date: getDateValue() });
+    await request(`/calendar/collect?${params.toString()}`, { method: "POST" });
+    await loadItems();
+  }
+
+  async function extractCalendarEvents() {
+    setStatus("提炼事件中");
+    const params = new URLSearchParams({ date: getDateValue() });
+    await request(`/calendar/events/extract?${params.toString()}`, { method: "POST" });
+    await loadItems();
+    await loadEvents();
+  }
+
+  async function extractEventsOnly() {
+    setEventStatus("生成中");
+    const params = new URLSearchParams({ date: $("#adminCalendarEventDate")?.value.trim() || getDateValue() });
+    await request(`/calendar/events/extract?${params.toString()}`, { method: "POST" });
+    await loadEvents();
+  }
+
+  async function autoReview() {
+    setStatus("自动审核中");
+    const params = new URLSearchParams({ date: getDateValue() });
+    const result = await request(`/calendar/auto-review?${params.toString()}`, { method: "POST" });
+    setStatus(result.message);
+    await loadItems();
+    await loadEvents();
+  }
+
+  async function autoReviewEvents() {
+    setEventStatus("自动审核中");
+    const params = new URLSearchParams({ date: $("#adminCalendarEventDate")?.value.trim() || getDateValue() });
+    const result = await request(`/calendar/auto-review?${params.toString()}`, { method: "POST" });
+    setEventStatus(result.message);
+    await loadEvents();
+  }
+
+  async function generateSummary() {
+    setStatus("生成摘要中");
+    const params = new URLSearchParams({ date: getDateValue() });
+    const result = await request(`/calendar/summary/generate?${params.toString()}`, { method: "POST" });
+    setStatus(result?.headline ? "首页摘要已生成" : "摘要已生成");
+  }
+
+  async function bulkAction(action, ids) {
+    if (!ids.length) {
+      setStatus("请先勾选新闻");
+      return;
+    }
+    if (action === "delete" && !window.confirm(`确定删除选中的 ${ids.length} 条内容吗？删除后不会在前台展示，也不会保留在审核池。`)) {
+      return;
+    }
+    const pathByAction = {
+      publish: "/calendar/news/publish",
+      unpublish: "/calendar/news/unpublish",
+      delete: "/calendar/news/delete"
+    };
+    const path = pathByAction[action] || pathByAction.unpublish;
+    const result = await request(path, {
+      method: "POST",
+      body: JSON.stringify({ ids })
+    });
+    setStatus(result.message);
+    await loadItems();
+  }
+
+  async function eventBulkAction(action, ids) {
+    if (!ids.length) {
+      setEventStatus("请先勾选事件");
+      return;
+    }
+    if (action === "delete" && !window.confirm(`确定删除选中的 ${ids.length} 条日历事件吗？`)) {
+      return;
+    }
+    const pathByAction = {
+      publish: "/calendar/news/publish",
+      unpublish: "/calendar/news/unpublish",
+      delete: "/calendar/news/delete"
+    };
+    const result = await request(pathByAction[action] || pathByAction.unpublish, {
+      method: "POST",
+      body: JSON.stringify({ ids })
+    });
+    setEventStatus(result.message);
+    await loadEvents();
+    await loadItems();
+  }
+
+  async function saveItem(itemId) {
+    const row = document.querySelector(`[data-admin-news-id="${CSS.escape(itemId)}"]`);
+    if (!row) return;
+    const payload = {};
+    row.querySelectorAll("[data-field]").forEach((field) => {
+      payload[field.dataset.field] = field.value.trim();
+    });
+    await request(`/calendar/news/${encodeURIComponent(itemId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    });
+    setStatus("已保存");
+    await loadItems();
+  }
+
+  async function saveEventItem(itemId) {
+    const row = document.querySelector(`[data-admin-event-id="${CSS.escape(itemId)}"]`);
+    if (!row) return;
+    const payload = {};
+    row.querySelectorAll("[data-event-field]").forEach((field) => {
+      payload[field.dataset.eventField] = field.value.trim();
+    });
+    await request(`/calendar/news/${encodeURIComponent(itemId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
+    });
+    setEventStatus("已保存");
+    await loadEvents();
+  }
+
+  function bindEvents() {
+    $("#adminCollectCalendar")?.addEventListener("click", collectNews);
+    $("#adminExtractCalendarEvents")?.addEventListener("click", extractCalendarEvents);
+    $("#adminAutoReview")?.addEventListener("click", autoReview);
+    $("#adminGenerateSummary")?.addEventListener("click", generateSummary);
+    $("#adminPublishSelected")?.addEventListener("click", () => bulkAction("publish", selectedIds()));
+    $("#adminUnpublishSelected")?.addEventListener("click", () => bulkAction("unpublish", selectedIds()));
+    $("#adminDeleteSelected")?.addEventListener("click", () => bulkAction("delete", selectedIds()));
+    $("#adminRefreshCalendar")?.addEventListener("click", loadItems);
+    $("#adminExtractEventsOnly")?.addEventListener("click", extractEventsOnly);
+    $("#adminAutoReviewEvents")?.addEventListener("click", autoReviewEvents);
+    $("#adminPublishSelectedEvents")?.addEventListener("click", () => eventBulkAction("publish", selectedEventIds()));
+    $("#adminUnpublishSelectedEvents")?.addEventListener("click", () => eventBulkAction("unpublish", selectedEventIds()));
+    $("#adminDeleteSelectedEvents")?.addEventListener("click", () => eventBulkAction("delete", selectedEventIds()));
+    $("#adminRefreshEvents")?.addEventListener("click", loadEvents);
+    $("#adminCalendarSelectAll")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement) {
+        setCalendarSelection(target.checked);
+      }
+    });
+    $("#adminCalendarEventSelectAll")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement) {
+        setCalendarEventSelection(target.checked);
+      }
+    });
+    $("#adminSaveSettings")?.addEventListener("click", saveSettings);
+    $("#adminReloadSettings")?.addEventListener("click", loadSettings);
+    $("#adminSaveAgentSettings")?.addEventListener("click", saveAgentSettings);
+    $("#adminReloadAgentSettings")?.addEventListener("click", loadAgentSettings);
+    $("#adminCheckAgent")?.addEventListener("click", checkAgentStatus);
+    $("#adminSaveTaskPrompts")?.addEventListener("click", saveTaskPrompts);
+    $("#adminReloadTaskPrompts")?.addEventListener("click", loadTaskPrompts);
+    $("#taskPromptFilter")?.addEventListener("change", () => renderTaskPrompts(latestTaskPrompts));
+    $("#agentProvider")?.addEventListener("change", updateAgentProviderHint);
+    $("#adminGenerateAIContent")?.addEventListener("click", generateAIContent);
+    $("#adminAutoReviewAIContent")?.addEventListener("click", autoReviewAIContent);
+    $("#adminPublishAIContent")?.addEventListener("click", () => aiContentBulkAction("publish", selectedAIContentIds()));
+    $("#adminUnpublishAIContent")?.addEventListener("click", () => aiContentBulkAction("unpublish", selectedAIContentIds()));
+    $("#adminRefreshAIContent")?.addEventListener("click", loadAIContent);
+    $("#aiContentModuleFilter")?.addEventListener("change", loadAIContent);
+    $("#aiContentStatusFilter")?.addEventListener("change", loadAIContent);
+    $("#adminCalendarStatusFilter")?.addEventListener("change", loadItems);
+    $("#adminCalendarSourceFilter")?.addEventListener("change", loadItems);
+    $("#adminCalendarDate")?.addEventListener("change", () => {
+      const eventDate = $("#adminCalendarEventDate");
+      if (eventDate) eventDate.value = getDateValue();
+      loadItems();
+      loadEvents();
+    });
+    $("#adminCalendarEventStatusFilter")?.addEventListener("change", loadEvents);
+    $("#adminCalendarEventDate")?.addEventListener("change", loadEvents);
+    $("#adminCalendarQuery")?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") loadItems();
+    });
+    $("#adminCalendarEventQuery")?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") loadEvents();
+    });
+
+    $("#adminCalendarList")?.addEventListener("click", async (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const saveId = target.dataset.adminSave;
+      const publishId = target.dataset.adminPublish;
+      const unpublishId = target.dataset.adminUnpublish;
+      const deleteId = target.dataset.adminDelete;
+      if (saveId) await saveItem(saveId);
+      if (publishId) await bulkAction("publish", [publishId]);
+      if (unpublishId) await bulkAction("unpublish", [unpublishId]);
+      if (deleteId) await bulkAction("delete", [deleteId]);
+    });
+
+    $("#adminCalendarList")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.matches("[data-admin-news-check]")) {
+        updateCalendarSelectAllState();
+      }
+    });
+
+    $("#adminCalendarEventList")?.addEventListener("click", async (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const saveId = target.dataset.eventSave;
+      const publishId = target.dataset.eventPublish;
+      const unpublishId = target.dataset.eventUnpublish;
+      const deleteId = target.dataset.eventDelete;
+      if (saveId) await saveEventItem(saveId);
+      if (publishId) await eventBulkAction("publish", [publishId]);
+      if (unpublishId) await eventBulkAction("unpublish", [unpublishId]);
+      if (deleteId) await eventBulkAction("delete", [deleteId]);
+    });
+
+    $("#adminCalendarEventList")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.matches("[data-admin-event-check]")) {
+        updateCalendarEventSelectAllState();
+      }
+    });
+
+    $("#adminAIContentList")?.addEventListener("click", async (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const saveId = target.dataset.aiSave;
+      const publishId = target.dataset.aiPublish;
+      const unpublishId = target.dataset.aiUnpublish;
+      if (saveId) await saveAIContent(saveId);
+      if (publishId) await aiContentBulkAction("publish", [publishId]);
+      if (unpublishId) await aiContentBulkAction("unpublish", [unpublishId]);
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const dateInput = $("#adminCalendarDate");
+    if (dateInput && (!dateInput.value || dateInput.value === "2026-06-15")) {
+      dateInput.value = todayKey();
+    }
+    const eventDateInput = $("#adminCalendarEventDate");
+    if (eventDateInput && (!eventDateInput.value || eventDateInput.value === "2026-06-15")) {
+      eventDateInput.value = dateInput?.value || todayKey();
+    }
+    bindEvents();
+    loadAgentSettings();
+    loadTaskPrompts();
+    loadAIContent();
+    loadSettings();
+    loadItems();
+    loadEvents();
+  });
+})();
