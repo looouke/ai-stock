@@ -190,6 +190,91 @@
     if (node) node.textContent = text;
   }
 
+  function fixedSourceId() {
+    return `fixed-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  }
+
+  function readFixedPageSources() {
+    return Array.from(document.querySelectorAll("[data-fixed-page-source]")).map((card) => ({
+      id: card.dataset.fixedSourceId || fixedSourceId(),
+      name: card.querySelector("[data-fixed-field='name']")?.value.trim() || "指定网页来源",
+      url: card.querySelector("[data-fixed-field='url']")?.value.trim() || "",
+      page_type: card.querySelector("[data-fixed-field='page_type']")?.value || "list",
+      source_quality: card.querySelector("[data-fixed-field='source_quality']")?.value || "professional",
+      enabled: Boolean(card.querySelector("[data-fixed-field='enabled']")?.checked),
+      max_items: Number(card.querySelector("[data-fixed-field='max_items']")?.value) || 5,
+      note: card.querySelector("[data-fixed-field='note']")?.value.trim() || ""
+    })).filter((source) => source.url);
+  }
+
+  function renderFixedPageSources(sources = []) {
+    const list = $("#fixedPageSourceList");
+    if (!list) return;
+    if (!sources.length) {
+      list.innerHTML = '<div class="loading-line">暂无指定网页来源。点击“新增指定网页来源”后填写栏目页、专题页、公告列表页或单篇文章 URL。</div>';
+      return;
+    }
+    list.innerHTML = sources.map((source) => `
+      <article class="fixed-source-card" data-fixed-page-source data-fixed-source-id="${escapeHtml(source.id || fixedSourceId())}">
+        <div class="fixed-source-head">
+          <label class="check-row"><input data-fixed-field="enabled" type="checkbox" ${source.enabled !== false ? "checked" : ""} /> 启用</label>
+          <button class="danger-button" type="button" data-remove-fixed-source>删除</button>
+        </div>
+        <div class="admin-settings-grid compact-grid">
+          <label>
+            来源名称
+            <input data-fixed-field="name" type="text" value="${escapeHtml(source.name || "")}" placeholder="例如：央行公开市场业务公告" />
+          </label>
+          <label>
+            指定 URL
+            <input data-fixed-field="url" type="text" value="${escapeHtml(source.url || "")}" placeholder="https://example.com/column/news.html" />
+          </label>
+        </div>
+        <div class="admin-settings-grid">
+          <label>
+            页面类型
+            <select data-fixed-field="page_type">
+              <option value="list" ${(source.page_type || "list") === "list" ? "selected" : ""}>列表页</option>
+              <option value="article" ${source.page_type === "article" ? "selected" : ""}>单篇页</option>
+            </select>
+          </label>
+          <label>
+            来源质量
+            <select data-fixed-field="source_quality">
+              <option value="official" ${source.source_quality === "official" ? "selected" : ""}>官方来源</option>
+              <option value="professional" ${(source.source_quality || "professional") === "professional" ? "selected" : ""}>专业媒体</option>
+              <option value="aggregated" ${source.source_quality === "aggregated" ? "selected" : ""}>聚合来源</option>
+              <option value="unverified" ${source.source_quality === "unverified" ? "selected" : ""}>待核验</option>
+            </select>
+          </label>
+          <label>
+            最大抓取条数
+            <input data-fixed-field="max_items" type="number" min="1" max="20" value="${escapeHtml(source.max_items || 5)}" />
+          </label>
+          <label>
+            备注
+            <input data-fixed-field="note" type="text" value="${escapeHtml(source.note || "")}" placeholder="采集说明，可选" />
+          </label>
+        </div>
+      </article>
+    `).join("");
+  }
+
+  function addFixedPageSource() {
+    const sources = readFixedPageSources();
+    sources.push({
+      id: fixedSourceId(),
+      name: "指定网页来源",
+      url: "",
+      page_type: "list",
+      source_quality: "professional",
+      enabled: true,
+      max_items: 5,
+      note: ""
+    });
+    renderFixedPageSources(sources);
+  }
+
   function displayCalendarSource(sourceName) {
     const source = String(sourceName || "").trim();
     const normalized = source.toLowerCase().replace(/_/g, "-");
@@ -224,6 +309,8 @@
       tavily_enabled: Boolean($("#settingTavilyEnabled")?.checked),
       baidu_enabled: Boolean($("#settingBaiduEnabled")?.checked),
       agent_enabled: Boolean($("#settingAgentEnabled")?.checked),
+      fixed_page_sources_enabled: Boolean($("#settingFixedPagesEnabled")?.checked),
+      fixed_page_sources: readFixedPageSources(),
       collection_query_template: collectionQuery,
       tavily_query_template: collectionQuery,
       baidu_query_template: `搜索${collectionQuery}，返回重要新闻来源`,
@@ -243,6 +330,8 @@
     if ($("#settingTavilyEnabled")) $("#settingTavilyEnabled").checked = Boolean(settings.tavily_enabled);
     if ($("#settingBaiduEnabled")) $("#settingBaiduEnabled").checked = Boolean(settings.baidu_enabled);
     if ($("#settingAgentEnabled")) $("#settingAgentEnabled").checked = Boolean(settings.agent_enabled);
+    if ($("#settingFixedPagesEnabled")) $("#settingFixedPagesEnabled").checked = Boolean(settings.fixed_page_sources_enabled);
+    renderFixedPageSources(settings.fixed_page_sources || []);
     if ($("#settingCollectionQuery")) {
       $("#settingCollectionQuery").value = settings.collection_query_template || settings.tavily_query_template || "";
     }
@@ -521,7 +610,12 @@
     const select = $("#adminCalendarSourceFilter");
     if (!select) return;
     const current = select.value;
-    const sources = ["Tavily 新闻搜索", "百度 AI 搜索", "PicoClaw 智能体"];
+    const sources = Array.from(new Set([
+      "Tavily 新闻搜索",
+      "百度 AI 搜索",
+      "PicoClaw 智能体",
+      ...items.map((item) => displayCalendarSource(item.source_name)).filter(Boolean)
+    ]));
     select.innerHTML = '<option value="">全部来源</option>' + sources.map((source) => (
       `<option value="${escapeHtml(source)}">${escapeHtml(source)}</option>`
     )).join("");
@@ -923,6 +1017,14 @@
     });
     $("#adminSaveSettings")?.addEventListener("click", saveSettings);
     $("#adminReloadSettings")?.addEventListener("click", loadSettings);
+    $("#addFixedPageSource")?.addEventListener("click", addFixedPageSource);
+    $("#fixedPageSourceList")?.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.matches("[data-remove-fixed-source]")) return;
+      const card = target.closest("[data-fixed-page-source]");
+      if (card) card.remove();
+      if (!document.querySelector("[data-fixed-page-source]")) renderFixedPageSources([]);
+    });
     $("#adminReloadScheduler")?.addEventListener("click", loadSchedulerStatus);
     $("#adminRunMorningCollect")?.addEventListener("click", () => runSchedulerJob("morning_collect"));
     $("#adminRunMiddayCollect")?.addEventListener("click", () => runSchedulerJob("midday_collect"));

@@ -235,10 +235,37 @@ class AdminAIContentGenerateRequest(BaseModel):
     target_ref: str = ""
 
 
+class FixedPageSource(BaseModel):
+    id: str
+    name: str
+    url: str
+    page_type: str = "list"
+    source_quality: str = "professional"
+    enabled: bool = True
+    max_items: int = Field(default=5, ge=1, le=20)
+    note: str = ""
+
+    @field_validator("page_type")
+    @classmethod
+    def validate_page_type(cls, value: str) -> str:
+        if value not in {"list", "article"}:
+            raise ValueError("page_type must be list or article")
+        return value
+
+    @field_validator("source_quality")
+    @classmethod
+    def validate_source_quality(cls, value: str) -> str:
+        if value not in {"official", "professional", "aggregated", "unverified"}:
+            raise ValueError("invalid source_quality")
+        return value
+
+
 class AdminCalendarCollectionSettings(BaseModel):
     tavily_enabled: bool = True
     baidu_enabled: bool = True
     agent_enabled: bool = False
+    fixed_page_sources_enabled: bool = False
+    fixed_page_sources: list[FixedPageSource] = Field(default_factory=list)
     openclaw_search_enabled: bool = False
     collection_query_template: str = "{date} A股 财经新闻 宏观政策 交易所公告 股市 收盘分析 重要事项"
     tavily_query_template: str = "{date} A股 财经新闻 宏观政策 交易所公告 股市 收盘分析 重要事项"

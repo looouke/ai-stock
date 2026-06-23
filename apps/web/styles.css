@@ -294,6 +294,17 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .admin-settings-grid.compact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .admin-settings-grid label { display: grid; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 900; }
 .admin-settings-grid input, .admin-settings-grid select { min-height: 42px; font-size: 14px; }
+.fixed-source-section { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #fbfdfd; }
+.fixed-source-title { display: flex; align-items: start; justify-content: space-between; gap: 14px; }
+.fixed-source-title strong { color: var(--ink); font-size: 16px; }
+.fixed-source-title .helper-text { margin: 4px 0 0; }
+.fixed-source-title button, .fixed-source-card button { min-height: 36px; border: 1px solid #cfe1df; border-radius: 8px; padding: 0 12px; background: #f8fbfb; color: var(--teal-dark); font-weight: 900; cursor: pointer; white-space: nowrap; }
+.fixed-source-title button:hover, .fixed-source-card button:hover { border-color: var(--teal); background: #edf8f6; }
+.fixed-source-list { display: grid; gap: 10px; }
+.fixed-source-card { display: grid; gap: 12px; padding: 14px; border: 1px solid #dbe7e6; border-radius: 8px; background: #fff; }
+.fixed-source-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fixed-source-card .danger-button { border-color: #efd2ce; background: #fff7f5; color: var(--red); }
+.fixed-source-card .danger-button:hover { border-color: #df8f84; background: #fff0ed; }
 .agent-task-prompt-list { display: grid; gap: 12px; margin: 14px 0 16px; }
 .agent-task-card { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .prompt-toolbar { grid-template-columns: minmax(220px, 320px); }

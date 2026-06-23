@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+from html import unescape
+from html.parser import HTMLParser
+import re
 from typing import Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
 from app.agents.openclaw_client import OpenClawAgentClient
 from app.core.config import settings
-from app.models.schemas import CalendarEvent
+from app.models.schemas import CalendarEvent, FixedPageSource
 
 
 SEARCH_OR_LOW_VALUE_DOMAINS = {
@@ -50,6 +53,222 @@ def is_usable_content_url(url: str | None) -> bool:
 class CalendarEventSource(Protocol):
     async def collect(self, event_date: str, query_template: str, max_results: int) -> list[CalendarEvent]:
         ...
+
+
+class _SimpleHTMLExtractor(HTMLParser):
+    def __init__(self, base_url: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url
+        self.title_parts: list[str] = []
+        self.description = ""
+        self.links: list[str] = []
+        self.paragraphs: list[str] = []
+        self._active_tag = ""
+        self._buffer: list[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attrs_map = {key.lower(): value or "" for key, value in attrs}
+        if tag in {"script", "style", "noscript"}:
+            self._skip_depth += 1
+            return
+        if tag == "meta":
+            name = (attrs_map.get("name") or attrs_map.get("property") or "").lower()
+            if name in {"description", "og:description"} and attrs_map.get("content"):
+                self.description = attrs_map["content"].strip()
+        if tag == "a" and attrs_map.get("href"):
+            self.links.append(urljoin(self.base_url, attrs_map["href"].strip()))
+        if tag in {"title", "p", "h1"}:
+            self._active_tag = tag
+            self._buffer = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style", "noscript"} and self._skip_depth:
+            self._skip_depth -= 1
+            return
+        if tag != self._active_tag:
+            return
+        text = " ".join("".join(self._buffer).split())
+        self._active_tag = ""
+        self._buffer = []
+        if not text:
+            return
+        if tag == "title":
+            self.title_parts.append(text)
+        elif tag == "h1":
+            self.title_parts.insert(0, text)
+        elif tag == "p" and len(text) >= 18:
+            self.paragraphs.append(text)
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth or not self._active_tag:
+            return
+        self._buffer.append(data)
+
+
+class FixedPageCalendarNewsSource:
+    def __init__(self, sources: list[FixedPageSource]) -> None:
+        self.sources = [source for source in sources if source.enabled and is_usable_content_url(source.url)]
+
+    async def collect(self, event_date: str, query_template: str, max_results: int) -> list[CalendarEvent]:
+        if not self.sources:
+            return []
+        events: list[CalendarEvent] = []
+        async with httpx.AsyncClient(timeout=12, follow_redirects=True) as client:
+            for source in self.sources:
+                remaining = max(0, source.max_items - len([item for item in events if item.source_name == source.name]))
+                if remaining <= 0:
+                    continue
+                try:
+                    if source.page_type == "article":
+                        event = await self._collect_article(client, event_date, source, source.url, len(events) + 1)
+                        if event:
+                            events.append(event)
+                    else:
+                        events.extend(await self._collect_list_page(client, event_date, source, len(events) + 1))
+                except Exception:
+                    continue
+                if len(events) >= max_results + sum(item.max_items for item in self.sources):
+                    break
+        return events
+
+    async def _collect_list_page(
+        self,
+        client: httpx.AsyncClient,
+        event_date: str,
+        source: FixedPageSource,
+        start_index: int,
+    ) -> list[CalendarEvent]:
+        html = await self._fetch_html(client, source.url)
+        if not html:
+            return []
+        extractor = self._parse_html(html, source.url)
+        urls = self._same_site_article_links(source.url, extractor.links, source.max_items)
+        events: list[CalendarEvent] = []
+        for offset, url in enumerate(urls, start=0):
+            event = await self._collect_article(client, event_date, source, url, start_index + offset)
+            if event:
+                events.append(event)
+        if not events:
+            fallback = self._event_from_page(event_date, source, source.url, extractor, start_index)
+            if fallback:
+                events.append(fallback)
+        return events[: source.max_items]
+
+    async def _collect_article(
+        self,
+        client: httpx.AsyncClient,
+        event_date: str,
+        source: FixedPageSource,
+        url: str,
+        index: int,
+    ) -> CalendarEvent | None:
+        html = await self._fetch_html(client, url)
+        if not html:
+            return None
+        extractor = self._parse_html(html, url)
+        return self._event_from_page(event_date, source, url, extractor, index)
+
+    async def _fetch_html(self, client: httpx.AsyncClient, url: str) -> str:
+        response = await client.get(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (compatible; ZhiyanFinanceBot/0.1; +https://local.example)",
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            },
+        )
+        response.raise_for_status()
+        content_type = response.headers.get("content-type", "").lower()
+        if "text/html" not in content_type and "application/xhtml" not in content_type and content_type:
+            return ""
+        return response.text
+
+    def _parse_html(self, html: str, url: str) -> _SimpleHTMLExtractor:
+        extractor = _SimpleHTMLExtractor(url)
+        extractor.feed(html)
+        return extractor
+
+    def _same_site_article_links(self, base_url: str, links: list[str], max_items: int) -> list[str]:
+        base_host = urlsplit(base_url).netloc.lower()
+        seen: set[str] = set()
+        usable: list[str] = []
+        for link in links:
+            normalized = self._normalize_url(link)
+            parsed = urlsplit(normalized)
+            if parsed.netloc.lower() != base_host:
+                continue
+            if normalized in seen or not is_usable_content_url(normalized):
+                continue
+            if self._looks_like_non_article_url(normalized):
+                continue
+            seen.add(normalized)
+            usable.append(normalized)
+            if len(usable) >= max_items:
+                break
+        return usable
+
+    def _event_from_page(
+        self,
+        event_date: str,
+        source: FixedPageSource,
+        url: str,
+        extractor: _SimpleHTMLExtractor,
+        index: int,
+    ) -> CalendarEvent | None:
+        title = self._clean_text((extractor.title_parts[0] if extractor.title_parts else "") or source.name)
+        summary = self._summary_text(extractor)
+        if not title and not summary:
+            return None
+        item_id = f"fixed-{event_date}-{source.id}-{index}"
+        return CalendarEvent(
+            id=item_id,
+            date=event_date,
+            time=self._fallback_time(index),
+            category="news",
+            title=title[:120] or source.name,
+            summary=(summary or f"来源页面：{source.name}，待管理员核验正文。")[:260],
+            impact="neutral",
+            importance=4 if source.source_quality == "official" else 3,
+            confidence="medium" if summary else "low",
+            source_count=1,
+            source_quality=source.source_quality,
+            source_name=source.name,
+            source_url=self._normalize_url(url),
+            tags=["指定网页", "固定来源", "列表页" if source.page_type == "list" else "单篇页"],
+        )
+
+    def _summary_text(self, extractor: _SimpleHTMLExtractor) -> str:
+        description = self._clean_text(extractor.description)
+        paragraphs = [self._clean_text(item) for item in extractor.paragraphs if self._clean_text(item)]
+        text = description or " ".join(paragraphs[:3])
+        return text[:360]
+
+    def _clean_text(self, value: str) -> str:
+        text = unescape(value or "")
+        text = re.sub(r"\s+", " ", text).strip()
+        for separator in ["_新浪财经", "- 东方财富网", "_证券时报网", "- 中国证券网"]:
+            text = text.replace(separator, "")
+        return text
+
+    def _normalize_url(self, value: str) -> str:
+        parsed = urlsplit(value.strip())
+        path = parsed.path.rstrip("/") or parsed.path
+        return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), path, parsed.query, ""))
+
+    def _looks_like_non_article_url(self, url: str) -> bool:
+        parsed = urlsplit(url)
+        path = parsed.path.lower()
+        if path in {"", "/"}:
+            return True
+        blocked_ext = (".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".zip", ".rar", ".mp4", ".mp3")
+        if path.endswith(blocked_ext):
+            return True
+        blocked_words = ("login", "register", "video", "photo", "about", "contact", "feedback")
+        return any(word in path for word in blocked_words)
+
+    def _fallback_time(self, index: int) -> str:
+        fallback_hours = ["09:20", "10:20", "11:20", "13:20", "14:20", "15:20", "16:20", "18:20"]
+        return fallback_hours[min(index - 1, len(fallback_hours) - 1)]
 
 
 class TavilyCalendarNewsSource:

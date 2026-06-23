@@ -22,7 +22,12 @@ from app.models.schemas import (
     CalendarRangeResponse,
     CalendarSummary,
 )
-from app.services.calendar_sources import AgentCalendarNewsSource, BaiduCalendarNewsSource, TavilyCalendarNewsSource
+from app.services.calendar_sources import (
+    AgentCalendarNewsSource,
+    BaiduCalendarNewsSource,
+    FixedPageCalendarNewsSource,
+    TavilyCalendarNewsSource,
+)
 from app.services.calendar_sources import is_usable_content_url
 
 
@@ -568,8 +573,17 @@ class CalendarService:
             int(self._collection_settings.tavily_enabled)
             + int(self._collection_settings.baidu_enabled)
             + int(self._collection_settings.agent_enabled)
+            + int(
+                self._collection_settings.fixed_page_sources_enabled
+                and any(source.enabled for source in self._collection_settings.fixed_page_sources)
+            )
         )
-        return max(1, enabled_source_count) * self._collection_settings.max_results_per_source
+        fixed_page_limit = (
+            sum(source.max_items for source in self._collection_settings.fixed_page_sources if source.enabled)
+            if self._collection_settings.fixed_page_sources_enabled
+            else 0
+        )
+        return max(1, enabled_source_count) * self._collection_settings.max_results_per_source + fixed_page_limit
 
     async def _collect_from_sources(self, event_date: str) -> list[CalendarEvent]:
         collection_settings = self._collection_settings
@@ -605,6 +619,18 @@ class CalendarService:
                 )
             except Exception:
                 continue
+        if collection_settings.fixed_page_sources_enabled:
+            try:
+                fixed_source = FixedPageCalendarNewsSource(collection_settings.fixed_page_sources)
+                collected.extend(
+                    await fixed_source.collect(
+                        event_date,
+                        "",
+                        collection_settings.max_results_per_source,
+                    )
+                )
+            except Exception:
+                pass
         return collected
 
     async def _generate_summary_from_events(self, event_date: str, events: list[CalendarEvent]) -> CalendarSummary:

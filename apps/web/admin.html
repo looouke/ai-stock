@@ -324,6 +324,7 @@
               <label class="check-row"><input id="settingTavilyEnabled" type="checkbox" checked /> 启用 Tavily 搜索</label>
               <label class="check-row"><input id="settingBaiduEnabled" type="checkbox" checked /> 启用百度 AI 搜索</label>
               <label class="check-row"><input id="settingAgentEnabled" type="checkbox" /> 启用 Agent 智能体补充源</label>
+              <label class="check-row"><input id="settingFixedPagesEnabled" type="checkbox" /> 启用指定网页来源</label>
               <label>
                 统一采集关键词
                 <textarea id="settingCollectionQuery">{date} A股 财经新闻 宏观政策 交易所公告 股市 收盘分析 重要事项</textarea>
@@ -333,6 +334,16 @@
                 <textarea id="settingAgentQuery">{date} A股 财经日历 宏观数据 政策 交易所公告 公司新闻 市场要闻</textarea>
               </label>
               <p class="helper-text">统一关键词会用于 Tavily 和百度 AI 搜索；Agent 补充源会调用后端配置的智能体接口，结果同样先进新闻池审核。未来 Bing、Brave、SerpAPI、交易所公告等可按同一来源适配器接入。</p>
+              <div class="fixed-source-section">
+                <div class="fixed-source-title">
+                  <div>
+                    <strong>指定网页来源</strong>
+                    <p class="helper-text">填写具体栏目页、专题页、公告列表页或单篇文章 URL。列表页只抓同域文章链接，不从网站根目录扩散；采集结果先进入原始新闻池，管理员审核后再上架。</p>
+                  </div>
+                  <button id="addFixedPageSource" type="button">新增指定网页来源</button>
+                </div>
+                <div id="fixedPageSourceList" class="fixed-source-list" aria-live="polite"></div>
+              </div>
               <div class="admin-settings-grid">
                 <label>
                   每个来源最多采集
