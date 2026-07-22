@@ -21,6 +21,27 @@
     return `${year}-${month}-${day}`;
   }
 
+  function parseDateKey(dateKey) {
+    const date = new Date(`${dateKey}T00:00:00`);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  function monthTitle(date) {
+    return `${date.getFullYear()}年${date.getMonth() + 1}月财经日程表`;
+  }
+
+  function monthKicker(date) {
+    return date.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  }
+
+  function calendarBadge(date) {
+    const day = date.getDate();
+    if (day === 1) return "月初";
+    if (day === 15) return "中旬";
+    if (day >= 28) return "月末";
+    return "";
+  }
+
   function formatDateTitle(dateKey) {
     const date = new Date(`${dateKey}T00:00:00`);
     if (Number.isNaN(date.getTime())) return `${dateKey} 重要财经新闻`;
@@ -162,15 +183,46 @@
   }
 
   function initCalendarPage() {
-    const buttons = Array.from(document.querySelectorAll("[data-calendar-day]"));
-    if (!buttons.length) return;
+    const grid = document.querySelector(".calendar-grid");
+    if (!grid) return;
 
     const params = new URLSearchParams(window.location.search);
-    const active = document.querySelector("[data-calendar-day].active");
-    const initialDate = params.get("date") || active?.dataset.calendarDay || "2026-06-11";
+    const today = new Date();
+    const initialDate = params.get("date") || toDateKey(today);
+    const selectedDate = parseDateKey(initialDate) || today;
+    const selectedKey = toDateKey(selectedDate);
+    const monthDate = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+    const monthStart = new Date(monthDate);
+    const startOffset = (monthStart.getDay() + 6) % 7;
+    monthStart.setDate(monthStart.getDate() - startOffset);
+    const monthEnd = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0);
+    const visibleDays = Math.ceil((startOffset + monthEnd.getDate()) / 7) * 7;
+    const weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    const todayKey = toDateKey(today);
+
+    const kicker = document.querySelector(".calendar-head .section-kicker");
+    const heading = document.querySelector(".calendar-head h2");
+    if (kicker) kicker.textContent = monthKicker(monthDate);
+    if (heading) heading.textContent = monthTitle(monthDate);
+
+    const cells = [];
+    for (let index = 0; index < visibleDays; index += 1) {
+      const date = new Date(monthStart);
+      date.setDate(monthStart.getDate() + index);
+      const dateKey = toDateKey(date);
+      const isMuted = date.getMonth() !== selectedDate.getMonth();
+      const badge = calendarBadge(date);
+      cells.push(`
+        <button class="calendar-day${isMuted ? " muted" : ""}${dateKey === selectedKey ? " active" : ""}${dateKey === todayKey ? " today" : ""}" type="button" data-calendar-day="${dateKey}">
+          <span>${date.getDate()}</span>${badge ? `<em>${escapeHtml(badge)}</em>` : ""}
+        </button>
+      `);
+    }
+
+    grid.innerHTML = weekdays.map((day) => `<div class="weekday">${day}</div>`).join("") + cells.join("");
+    const buttons = Array.from(document.querySelectorAll("[data-calendar-day]"));
 
     buttons.forEach((button) => {
-      button.classList.toggle("active", button.dataset.calendarDay === initialDate);
       button.addEventListener("click", () => {
         buttons.forEach((item) => item.classList.remove("active"));
         button.classList.add("active");
@@ -178,7 +230,7 @@
       });
     });
 
-    renderCalendarNews(initialDate);
+    renderCalendarNews(selectedKey);
   }
 
   function initHomeCalendar() {
