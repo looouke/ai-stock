@@ -965,26 +965,58 @@ def handle_market_brief_generate(req):
     )
 
 
+def build_market_report_prompt(req, report_date, session, markets):
+    instructions = req.get("instructions") or []
+    if isinstance(instructions, list):
+        instructions = "\n".join([str(item) for item in instructions if str(item).strip()])
+    tools = req.get("tools") or []
+    tool_text = ", ".join([str(item) for item in tools if str(item).strip()]) or "由智能体自行选择合适技能"
+    schema = req.get("output_schema") or {}
+    return f"""你是 A 股大盘分析智能体。请完成 {report_date} {session} 的 A 股三大市场报告。
+
+管理员任务提示词：
+{instructions}
+
+优先/允许调用的 PicoClaw 技能：{tool_text}
+
+必须先使用行情、新闻或搜索技能取得可核验公开信息。不得编造指数点位、涨跌幅、成交额、来源或发布时间；如果当天休市或无法获得可靠盘面，请输出 market_open=false 和 closed_reason，不要伪造报告。
+
+覆盖市场：{", ".join(markets)}。
+每个市场都必须有 market、index_name、index_value、change、turnover、brief。来源至少两条，且每条均为可直接访问的新闻、公告或数据页面 URL，禁止使用搜索结果页。
+章节应覆盖市场概览、沪市解读、深市解读、创业板解读、板块与资金、影响因素、后续观察、风险提示。
+
+仅输出一个 JSON 对象，不要 Markdown。输出必须符合以下契约：
+{json.dumps(schema, ensure_ascii=False)}
+"""
+
+
 def handle_market_report_generate(req):
-    """Market detail page report."""
-    date_text = input_value(req, "date", today_cn())
+    """Generate a strict market report through the configured PicoClaw/LLM command."""
+    report_date = input_value(req, "report_date", input_value(req, "date", datetime.now(TZ).date().isoformat()))
     session = input_value(req, "session", "收盘")
     markets = req.get("input", {}).get("markets") or ["沪市", "深市", "创业板"]
-    queries = [f"{date_text} {m} {session} 大盘分析 K线 成交额 板块 资金" for m in markets]
-    items, collected_sections = collect_items_for_queries(queries, max_per_query=4)
-    sections = []
-    for market in markets:
-        related = [item for item in items if market in item.get("query", "")]
-        body = "；".join([item["summary"] for item in related[:3]]) or "公开信息不足，建议结合实时行情与成交额继续观察。"
-        sections.append({"title": f"{market}观察", "body": body[:520]})
-    sections.append({"title": "风险提示", "body": "指数分析存在滞后性，政策、外盘、汇率、成交额变化均可能改变短线判断。"})
-    return standard_response(
-        title=f"{date_text} {session} A股大盘AI分析",
-        summary=f"已整理 {len(items)} 条公开线索，覆盖 {', '.join(markets)}。",
-        sections=sections,
-        sources=items[:12],
-        extra={"date": date_text, "session": session, "markets": markets, "raw_sections": collected_sections},
-    )
+    markets = [str(item) for item in markets if str(item).strip()] or ["沪市", "深市", "创业板"]
+    prompt = build_market_report_prompt(req, report_date, session, markets)
+    ai_data, agent_status = run_picoclaw_agent_json(prompt, timeout=110)
+    if isinstance(ai_data, dict) and ai_data:
+        ai_data.setdefault("report_date", report_date)
+        ai_data.setdefault("session", session)
+        ai_data.setdefault("generated_at", now_str())
+        ai_data.setdefault("analysis_mode", "agent_prompt")
+        ai_data.setdefault("agent_status", agent_status)
+        ai_data.setdefault("compliance_note", "仅供参考，不构成投资建议。")
+        return ai_data
+    return {
+        "status": "unavailable",
+        "report_date": report_date,
+        "session": session,
+        "market_open": False,
+        "closed_reason": f"PicoClaw 未返回有效结构化报告：{agent_status}",
+        "analysis_mode": "agent_unavailable",
+        "agent_status": agent_status,
+        "warnings": ["未使用本地搜索回退发布，以避免将非结构化或不可核验内容展示到前台。"],
+        "generated_at": now_str(),
+    }
 
 
 def handle_stock_brief_generate(req):

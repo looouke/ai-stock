@@ -9,6 +9,7 @@ from app.models.schemas import (
     AdminAIContentItem,
     AdminAIContentResponse,
     AdminAIContentUpdate,
+    AdminMarketReportGenerateRequest,
     AdminCalendarActionResponse,
     AdminCalendarBulkAction,
     AdminCalendarCollectionSettings,
@@ -21,9 +22,11 @@ from app.core.config import settings
 from app.agents.openclaw_client import OpenClawAgentClient
 from app.routers.calendar import service as calendar_service
 from app.services.admin_content_service import AdminContentService
+from app.services.market_service import MarketReportService
 
 router = APIRouter()
 content_service = AdminContentService()
+market_service = MarketReportService(content_service)
 calendar_service.set_content_service(content_service)
 
 
@@ -148,6 +151,36 @@ async def auto_review_ai_content(
 ) -> AdminCalendarActionResponse:
     require_admin(x_admin_token)
     return content_service.auto_review_ai_content(module=module)
+
+
+@router.post("/market/reports/generate", response_model=AdminAIContentItem)
+async def generate_market_report(
+    payload: AdminMarketReportGenerateRequest,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminAIContentItem:
+    require_admin(x_admin_token)
+    return await market_service.generate(payload.report_date, payload.session, force=payload.force)
+
+
+@router.get("/market/scheduler/status")
+async def get_market_scheduler_status(
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    from app.main import market_scheduler
+
+    return market_scheduler.status()
+
+
+@router.post("/market/scheduler/run")
+async def run_market_scheduler_job(
+    session: str = Query("收盘", description="早盘|午间|收盘"),
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    from app.main import market_scheduler
+
+    return await market_scheduler.run_now(session)
 
 
 @router.post("/calendar/collect", response_model=AdminCalendarNewsResponse)

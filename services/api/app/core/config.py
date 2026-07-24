@@ -42,6 +42,10 @@ class Settings:
     calendar_scheduler_morning_time: str = os.getenv("CALENDAR_SCHEDULER_MORNING_TIME", "08:30")
     calendar_scheduler_midday_time: str = os.getenv("CALENDAR_SCHEDULER_MIDDAY_TIME", "12:30")
     calendar_scheduler_evening_time: str = os.getenv("CALENDAR_SCHEDULER_EVENING_TIME", "20:30")
+    market_scheduler_enabled: bool = os.getenv("MARKET_SCHEDULER_ENABLED", "true").lower() not in {"0", "false", "no"}
+    market_scheduler_morning_time: str = os.getenv("MARKET_SCHEDULER_MORNING_TIME", "09:45")
+    market_scheduler_midday_time: str = os.getenv("MARKET_SCHEDULER_MIDDAY_TIME", "13:30")
+    market_scheduler_close_time: str = os.getenv("MARKET_SCHEDULER_CLOSE_TIME", "15:20")
     free_daily_limit: int = int(os.getenv("FREE_DAILY_LIMIT", "3"))
     paid_daily_limit: int = int(os.getenv("PAID_DAILY_LIMIT", "10"))
 

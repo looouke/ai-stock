@@ -196,6 +196,8 @@ class AdminContentService:
         target_ref: str = "",
         task_name: str = "",
         risk_level: str = "low",
+        payload: dict | None = None,
+        compliance_note: str = "待管理员审核",
     ) -> AdminAIContentItem:
         now = self._now()
         item = AdminAIContentItem(
@@ -209,7 +211,8 @@ class AdminContentService:
             target_ref=target_ref,
             task_name=task_name,
             risk_level=risk_level,
-            compliance_note="待管理员审核",
+            compliance_note=compliance_note,
+            payload=payload or {},
             created_at=now,
             updated_at=now,
         )
@@ -243,6 +246,16 @@ class AdminContentService:
             return False
         if len(item.title.strip()) < 8 or len(item.summary.strip()) < 20:
             return False
+        if item.module == "market":
+            payload = item.payload or {}
+            expected_markets = {"沪市", "深市", "创业板"}
+            snapshots = payload.get("market_snapshots") if isinstance(payload.get("market_snapshots"), list) else []
+            markets = {str(snapshot.get("market") or "") for snapshot in snapshots if isinstance(snapshot, dict)}
+            sources = payload.get("sources") if isinstance(payload.get("sources"), list) else []
+            valid_sources = [item for item in sources if isinstance(item, dict) and str(item.get("url") or "").startswith(("http://", "https://"))]
+            has_risk = bool(payload.get("risk_factors")) or "风险" in item.body
+            if payload.get("market_open") is not True or not expected_markets.issubset(markets) or len(valid_sources) < 2 or not has_risk:
+                return False
         return not any(word in text for word in blocked_words)
 
     def _require_content_item(self, item_id: str) -> AdminAIContentItem:

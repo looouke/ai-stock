@@ -239,7 +239,7 @@ curl -X POST http://127.0.0.1:8765/task \
 | `calendar_news_collect` | 采集财经日历新闻，返回 `items[]` | server.py (内联) |
 | `calendar_summary_generate` | 生成财经日历摘要，适合首页和详情页 | server.py (内联) |
 | `market_brief_generate` | 首页大盘缩略卡片 | server.py (内联) |
-| `market_report_generate` | 大盘详情页分析报告 | server.py (内联) |
+| `market_report_generate` | A 股三大指数结构化分析报告，消费网站 Prompt/技能路由，返回草稿和来源 | server.py (内联) |
 | `stock_brief_generate` | 个股缩略简报 | server.py (内联) |
 | `stock_report_generate` / `stock_analysis_report` | 个股详情页分析报告 | server.py (内联) |
 | `question_answer_generate` / `financial_question_answer` | 会员财经问答草稿 | server.py (内联) |
@@ -270,6 +270,13 @@ curl -s -X POST http://127.0.0.1:8765/task \
 curl -s -X POST http://127.0.0.1:8765/task \
   -H "Content-Type: application/json" \
   -d '{"task":"market_brief_generate","input":{"date":"2026-06-20","market":"A股","session":"早盘"}}' | python3 -m json.tool
+
+# 大盘报告：网站会传入管理员 Prompt、允许技能和输出 JSON 契约。
+# 需配置 PICOCLAW_AGENT_CMD / PICOCLAW_LLM_CMD / API_BRIDGE_LLM_CMD，
+# 否则 Bridge 返回 market_open=false，网站只保留失败草稿，不会发布。
+curl -s -X POST http://127.0.0.1:8765/task \
+  -H "Content-Type: application/json" \
+  -d '{"task":"market_report_generate","input":{"report_date":"2026-07-24","session":"收盘","markets":["沪市","深市","创业板"]},"tools":["market-data","news-search"],"instructions":["使用可核验行情和新闻来源，返回严格 JSON"],"output_schema":{"market_open":"boolean","market_snapshots":"array","sources":"array"}}' | python3 -m json.tool
 
 curl -s -X POST http://127.0.0.1:8765/task \
   -H "Content-Type: application/json" \

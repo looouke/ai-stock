@@ -203,6 +203,7 @@ class AdminAIContentItem(BaseModel):
     task_name: str = ""
     risk_level: str = "low"
     compliance_note: str = "待审核"
+    payload: dict = Field(default_factory=dict)
     created_at: str
     updated_at: str
 
@@ -218,6 +219,12 @@ class AdminAIContentUpdate(BaseModel):
     body: str | None = None
     risk_level: str | None = None
     compliance_note: str | None = None
+
+
+class AdminMarketReportGenerateRequest(BaseModel):
+    report_date: str = ""
+    session: str = "收盘"
+    force: bool = False
 
 
 class AdminAIContentCreate(BaseModel):
