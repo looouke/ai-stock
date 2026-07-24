@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>大盘 AI 分析 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=20260724-market-2" />
   </head>
   <body>
     <header class="topbar">
@@ -37,11 +37,11 @@
           <p class="section-kicker">Market Pulse</p>
           <div id="marketTime" class="market-time" aria-label="当前日期时间"></div>
           <h2>今日大盘 AI 分析</h2>
-          <p id="marketAnalysis">沪深主要指数早盘震荡后分化，资金更偏向高股息、央国企和部分低估值方向。成长板块仍受成交量和风险偏好约束，短线需要关注量能是否持续放大。</p>
+          <p id="marketAnalysis">正在读取已上架的大盘 AI 分析报告。</p>
           <div class="market-tags" aria-label="大盘观察标签">
-            <span id="marketMood">情绪：中性偏谨慎</span>
-            <span id="marketStyle">风格：红利占优</span>
-            <span id="marketRisk">风险：量能不足</span>
+            <span id="marketMood">情绪：--</span>
+            <span id="marketStyle">风格：--</span>
+            <span id="marketRisk">风险：--</span>
           </div>
         </div>
         <div class="kline-panel" aria-label="大盘K线图示意">
@@ -68,18 +68,24 @@
             <span class="candle upc" style="--h:66%;--w:56%;--t:22%;"></span>
             <span class="candle downc" style="--h:72%;--w:42%;--t:17%;"></span>
           </div>
-          <div id="marketNote" class="market-note">AI 观察：若午后指数无法重新站回短期均线，短线仍以防守和结构性机会为主。</div>
+          <div id="marketNote" class="market-note">AI 观察：正在读取报告。</div>
         </div>
         <div class="market-history" aria-label="近6天大盘收盘分析">
           <div class="history-head"><span>近 6 天收盘分析</span></div>
-          <div class="history-list">
-            <a href="#market">06月11日｜震荡偏弱，红利与低估值相对占优</a>
-            <a href="#market">06月10日｜缩量整理，短线资金延续防守思路</a>
-            <a href="#market">06月09日｜指数反抽，成长方向分化修复</a>
-            <a href="#market">06月06日｜权重托底，市场情绪温和回升</a>
-            <a href="#market">06月05日｜量能不足，主题轮动速度加快</a>
-            <a href="#market">06月04日｜低开回稳，资金关注高股息方向</a>
-          </div>
+          <div id="marketHistoryList" class="history-list"><span class="muted-text">正在读取已上架收盘分析。</span></div>
+        </div>
+      </section>
+
+      <section class="market-section" aria-label="大盘完整分析报告">
+        <div class="market-copy">
+          <p class="section-kicker">AI Report</p>
+          <h2 id="marketReportTitle">完整分析报告</h2>
+          <div id="marketReportSections" class="report-grid"><p class="muted-text">正在读取报告正文。</p></div>
+        </div>
+        <div class="market-copy">
+          <p class="section-kicker">Sources</p>
+          <h2>核验来源</h2>
+          <div id="marketReportSources" class="search-link-grid"><span class="muted-text">暂无来源。</span></div>
         </div>
       </section>
 
@@ -100,6 +106,6 @@
       </footer>
     </main>
 
-    <script src="./app.js"></script>
+    <script src="./app.js?v=20260724-market-1"></script>
   </body>
 </html>

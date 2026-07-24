@@ -199,8 +199,8 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; color: var(--ink); font-weight: 800; }
 .history-head a { color: var(--teal); text-decoration: none; font-size: 14px; }
 .history-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.history-list a { display: block; padding: 9px 10px; border-radius: 8px; color: #344150; background: #f8fbfb; text-decoration: none; font-size: 14px; line-height: 1.45; }
-.history-list a:hover { color: var(--teal-dark); background: #edf8f6; }
+.history-list a, .history-list button { display: block; width: 100%; border: 0; padding: 9px 10px; border-radius: 8px; color: #344150; background: #f8fbfb; text-decoration: none; font: inherit; font-size: 14px; line-height: 1.45; text-align: left; cursor: pointer; }
+.history-list a:hover, .history-list button:hover { color: var(--teal-dark); background: #edf8f6; }
 .calendar-hero { padding: 46px 0 24px; }
 .calendar-hero h1 { margin-bottom: 16px; font-size: clamp(42px, 6vw, 72px); }
 .calendar-section, .calendar-news-section { margin-bottom: 28px; padding: clamp(20px, 4vw, 34px); border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, 0.94); box-shadow: var(--shadow); }

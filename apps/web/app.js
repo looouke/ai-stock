@@ -1,6 +1,7 @@
 (function () {
   const CALENDAR_API_BASE = "http://127.0.0.1:8000/api/calendar";
   const SEARCH_API_BASE = "http://127.0.0.1:8000/api/search";
+  const MARKET_API_BASE = "http://127.0.0.1:8000/api/market";
 
   const eventCache = new Map();
   const summaryCache = new Map();
@@ -271,28 +272,112 @@
     });
   }
 
-  function initMarketDigest() {
+  function sessionText(payload) {
+    const date = String(payload?.report_date || "").replace(/-/g, ".");
+    return `${date || "最近"} ${payload?.session || ""}`.trim();
+  }
+
+  function marketSnapshot(payload, market) {
+    const items = Array.isArray(payload?.market_snapshots) ? payload.market_snapshots : [];
+    return items.find((item) => item.market === market) || items[0] || null;
+  }
+
+  function setMarketTabValues(snapshot) {
+    if (!snapshot) return;
+    const indexName = document.getElementById("marketIndexName");
+    const indexValue = document.getElementById("marketIndexValue");
+    const change = document.getElementById("marketChangeValue");
+    const box = document.getElementById("marketChangeBox");
+    const note = document.getElementById("marketNote");
+    if (indexName) indexName.textContent = snapshot.index_name || snapshot.market;
+    if (indexValue) indexValue.textContent = snapshot.index_value || "--";
+    if (change) change.textContent = snapshot.change || "--";
+    if (box) box.classList.toggle("down", String(snapshot.change || "").includes("-"));
+    if (note) note.textContent = `AI 观察：${snapshot.brief || "暂无该市场解读。"}`;
+  }
+
+  async function initMarketDigest() {
     const digest = document.getElementById("homeMarketDigest");
     const time = document.getElementById("homeMarketDigestTime");
     const buttons = Array.from(document.querySelectorAll("[data-home-market]"));
     if (!digest || !buttons.length) return;
 
-    const date = new Date();
-    const stamp = `${date.getMonth() + 1}月${date.getDate()}日 ${date.getHours() < 12 ? "早盘" : date.getHours() < 15 ? "午盘" : "收盘"}`;
-    const copy = {
-      sh: "沪市今日偏震荡，权重板块托底但上行动能有限，短线重点观察成交额能否放大。",
-      sz: "深市结构分化更明显，成长方向有修复迹象，但资金仍偏向业绩确定性线索。",
-      cyb: "创业板弹性较高，AI、机器人和新能源方向关注度提升，仍需防范高波动。",
+    const marketMap = { sh: "沪市", sz: "深市", cyb: "创业板" };
+    let payload = null;
+    try {
+      const item = await fetchJson(`${MARKET_API_BASE}/latest`);
+      payload = item.payload || {};
+    } catch (error) {
+      digest.textContent = "暂无已上架大盘 AI 分析报告。";
+      if (time) time.textContent = "等待后台审核发布";
+      return;
+    }
+    const render = (key = "sh") => {
+      const snapshot = marketSnapshot(payload, marketMap[key]);
+      if (time) time.textContent = `${sessionText(payload)}解读`;
+      digest.textContent = snapshot?.brief || payload.summary || "暂无市场摘要。";
+      buttons.forEach((button) => button.classList.toggle("active", button.dataset.homeMarket === key));
     };
-
-    const render = (market = "sh") => {
-      if (time) time.textContent = `${stamp}解读`;
-      digest.textContent = copy[market] || copy.sh;
-      buttons.forEach((button) => button.classList.toggle("active", button.dataset.homeMarket === market));
-    };
-
     buttons.forEach((button) => button.addEventListener("click", () => render(button.dataset.homeMarket)));
     render("sh");
+  }
+
+  function renderMarketReport(item) {
+    const payload = item?.payload || {};
+    const analysis = document.getElementById("marketAnalysis");
+    const time = document.getElementById("marketTime");
+    const title = document.getElementById("marketReportTitle");
+    const sections = document.getElementById("marketReportSections");
+    const sources = document.getElementById("marketReportSources");
+    if (analysis) analysis.textContent = payload.summary || item.summary || "暂无报告摘要。";
+    if (time) time.textContent = `${sessionText(payload)}｜生成于 ${payload.generated_at || item.updated_at || "--"}`;
+    if (title) title.textContent = item.title || "完整分析报告";
+    const mood = document.getElementById("marketMood");
+    const style = document.getElementById("marketStyle");
+    const risk = document.getElementById("marketRisk");
+    if (mood) mood.textContent = `情绪：${payload.mood || "--"}`;
+    if (style) style.textContent = `风格：${payload.style || "--"}`;
+    if (risk) risk.textContent = `风险：${payload.risk || "--"}`;
+    if (sections) {
+      const entries = Array.isArray(payload.sections) ? payload.sections : [];
+      sections.innerHTML = entries.map((section) => `<article class="report-card"><h3>${escapeHtml(section.title)}</h3><p>${escapeHtml(section.body)}</p></article>`).join("") || `<p>${escapeHtml(item.body || "暂无报告正文。")}</p>`;
+    }
+    if (sources) {
+      const entries = Array.isArray(payload.sources) ? payload.sources : [];
+      sources.innerHTML = entries.map((source) => `<a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.source_name || "来源")}｜${escapeHtml(source.title)}</a>`).join("") || '<span class="muted-text">暂无可核验来源。</span>';
+    }
+    let active = "沪市";
+    const tabs = Array.from(document.querySelectorAll("[data-market]"));
+    const renderTab = (market) => {
+      active = market;
+      setMarketTabValues(marketSnapshot(payload, market));
+      tabs.forEach((tab) => {
+        const selected = tab.dataset.market === ({ "沪市": "sh", "深市": "sz", "创业板": "cyb" }[market]);
+        tab.classList.toggle("active", selected);
+        tab.setAttribute("aria-selected", String(selected));
+      });
+    };
+    tabs.forEach((tab) => tab.onclick = () => renderTab({ sh: "沪市", sz: "深市", cyb: "创业板" }[tab.dataset.market] || active));
+    renderTab(active);
+  }
+
+  async function initMarketPage() {
+    const history = document.getElementById("marketHistoryList");
+    if (!history) return;
+    try {
+      const [latest, historyData] = await Promise.all([fetchJson(`${MARKET_API_BASE}/latest`), fetchJson(`${MARKET_API_BASE}/history?limit=6`)]);
+      renderMarketReport(latest);
+      const items = historyData.items || [];
+      history.innerHTML = items.map((item) => `<button type="button" data-market-history="${escapeHtml(item.id)}">${escapeHtml(sessionText(item.payload))}｜${escapeHtml(item.summary)}</button>`).join("") || '<span class="muted-text">暂无已上架收盘分析。</span>';
+      history.querySelectorAll("[data-market-history]").forEach((button) => button.addEventListener("click", async () => {
+        const report = await fetchJson(`${MARKET_API_BASE}/reports/${encodeURIComponent(button.dataset.marketHistory)}`);
+        renderMarketReport(report);
+      }));
+    } catch (error) {
+      const analysis = document.getElementById("marketAnalysis");
+      if (analysis) analysis.textContent = "暂无已上架大盘 AI 分析报告，请在后台生成并审核后发布。";
+      history.innerHTML = '<span class="muted-text">暂无已上架收盘分析。</span>';
+    }
   }
 
   function initMemberEntry() {
@@ -426,6 +511,7 @@
     initHomeCalendar();
     initStockEntry();
     initMarketDigest();
+    initMarketPage();
     initMemberEntry();
     initGuessCard();
     initOpenClawSearchLinks();

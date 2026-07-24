@@ -292,12 +292,24 @@
                 </select>
               </label>
               <label>
+                大盘报告日期
+                <input id="marketReportDate" type="date" />
+              </label>
+              <label>
+                大盘报告时段
+                <select id="marketReportSession">
+                  <option value="早盘">早盘</option>
+                  <option value="午间">午间</option>
+                  <option value="收盘" selected>收盘</option>
+                </select>
+              </label>
+              <label>
                 测试目标
-                <input id="aiContentTargetRef" type="text" placeholder="如 600519 / 沪深市场" />
+                <input id="aiContentTargetRef" type="text" placeholder="非大盘模块可填写 600519 等" />
               </label>
             </div>
             <div class="admin-actions">
-              <button id="adminGenerateAIContent" type="button">生成测试草稿</button>
+              <button id="adminGenerateAIContent" type="button">生成大盘报告 / 测试草稿</button>
               <button id="adminAutoReviewAIContent" type="button">自动审核</button>
               <button id="adminPublishAIContent" type="button">批量上架</button>
               <button id="adminUnpublishAIContent" type="button">批量下架</button>
@@ -310,6 +322,15 @@
               <span>操作</span>
             </div>
             <div id="adminAIContentList" class="admin-news-list" aria-live="polite"></div>
+            <div class="admin-rule-list scheduler-info" id="adminMarketSchedulerInfo">
+              <span>大盘定时任务：读取中</span>
+            </div>
+            <div class="admin-actions">
+              <button id="adminReloadMarketScheduler" type="button">刷新大盘定时状态</button>
+              <button data-run-market-session="早盘" type="button">立即生成早盘</button>
+              <button data-run-market-session="午间" type="button">立即生成午间</button>
+              <button data-run-market-session="收盘" type="button">立即生成收盘</button>
+            </div>
           </section>
 
           <section id="collectionSettings" class="admin-panel muted-panel">
@@ -443,6 +464,6 @@
       </footer>
     </main>
 
-    <script src="./admin.js?v=20260623-3"></script>
+    <script src="./admin.js?v=20260724-market-1"></script>
   </body>
 </html>

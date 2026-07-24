@@ -823,10 +823,43 @@
     const module = $("#aiContentModuleFilter")?.value || "market";
     const target = $("#aiContentTargetRef")?.value.trim() || "";
     setAIContentStatus("生成中");
-    await request("/ai-content/generate-sample", {
-      method: "POST",
-      body: JSON.stringify({ module, target_ref: target })
-    });
+    if (module === "market") {
+      const reportDate = $("#marketReportDate")?.value || todayKey();
+      const session = $("#marketReportSession")?.value || "收盘";
+      await request("/market/reports/generate", {
+        method: "POST",
+        body: JSON.stringify({ report_date: reportDate, session, force: true })
+      });
+    } else {
+      await request("/ai-content/generate-sample", {
+        method: "POST",
+        body: JSON.stringify({ module, target_ref: target })
+      });
+    }
+    await loadAIContent();
+  }
+
+  async function loadMarketSchedulerStatus() {
+    const container = $("#adminMarketSchedulerInfo");
+    if (!container) return;
+    try {
+      const status = await request("/market/scheduler/status");
+      const schedule = status.schedule || {};
+      container.innerHTML = [
+        `<span>早盘：${escapeHtml(schedule.morning || "--")}</span>`,
+        `<span>午间：${escapeHtml(schedule.midday || "--")}</span>`,
+        `<span>收盘：${escapeHtml(schedule.close || "--")}</span>`,
+        `<span>${escapeHtml(status.last_success || status.last_error || "尚未执行")}</span>`
+      ].join("");
+    } catch (error) {
+      container.innerHTML = `<span>大盘定时状态读取失败：${escapeHtml(error.message)}</span>`;
+    }
+  }
+
+  async function runMarketScheduler(session) {
+    setAIContentStatus(`${session}报告生成中`);
+    await request(`/market/scheduler/run?session=${encodeURIComponent(session)}`, { method: "POST" });
+    await loadMarketSchedulerStatus();
     await loadAIContent();
   }
 
@@ -1041,6 +1074,10 @@
     $("#adminPublishAIContent")?.addEventListener("click", () => aiContentBulkAction("publish", selectedAIContentIds()));
     $("#adminUnpublishAIContent")?.addEventListener("click", () => aiContentBulkAction("unpublish", selectedAIContentIds()));
     $("#adminRefreshAIContent")?.addEventListener("click", loadAIContent);
+    $("#adminReloadMarketScheduler")?.addEventListener("click", loadMarketSchedulerStatus);
+    document.querySelectorAll("[data-run-market-session]").forEach((button) => {
+      button.addEventListener("click", () => runMarketScheduler(button.dataset.runMarketSession || "收盘"));
+    });
     $("#aiContentModuleFilter")?.addEventListener("change", loadAIContent);
     $("#aiContentStatusFilter")?.addEventListener("change", loadAIContent);
     $("#adminCalendarStatusFilter")?.addEventListener("change", loadItems);
@@ -1125,6 +1162,8 @@
     loadAgentSettings();
     loadTaskPrompts();
     loadAIContent();
+    if ($("#marketReportDate")) $("#marketReportDate").value = todayKey();
+    loadMarketSchedulerStatus();
     loadSettings();
     loadSchedulerStatus();
     loadItems();
