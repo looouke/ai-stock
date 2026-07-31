@@ -918,6 +918,14 @@
           method: "POST",
           body: JSON.stringify({ report_date: reportDate, session, force: true })
         });
+      } else if (module === "stock") {
+        result = await request("/stock-jobs/generate", {
+          method: "POST",
+          body: JSON.stringify({ stock: target })
+        });
+        await loadStockJobs();
+        setAIContentStatus(`真实个股任务已创建：${target}，请在下方用户请求列表查看处理状态`);
+        return;
       } else {
         result = await request("/ai-content/generate-sample", {
           method: "POST",

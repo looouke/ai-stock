@@ -148,5 +148,20 @@ class AccountService:
             self._conn.execute("UPDATE quota_usage SET used = MAX(used - 1, 0) WHERE user_id = ? AND usage_date = ?", (user_id, date_key))
             self._conn.commit()
 
+    def system_test_user(self) -> dict[str, Any]:
+        email = "admin-stock-test@local"
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+            if not row:
+                now = self._now().isoformat()
+                user_id = str(uuid4())
+                self._conn.execute(
+                    "INSERT INTO users (id, email, password_hash, is_paid, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (user_id, email, self._hash_password(secrets.token_urlsafe(24)), 1, now),
+                )
+                self._conn.commit()
+                return {"id": user_id, "email": email, "is_paid": True, "created_at": now}
+        return {"id": row["id"], "email": row["email"], "is_paid": bool(row["is_paid"]), "created_at": row["created_at"]}
+
 
 account_service = AccountService()

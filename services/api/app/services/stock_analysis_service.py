@@ -100,11 +100,11 @@ class StockAnalysisService:
             finally:
                 self._queue.task_done()
 
-    def create_job(self, user: dict[str, Any], stock_input: str, market: str, position_percent: int, profit_loss_percent: int) -> dict[str, Any]:
+    def create_job(self, user: dict[str, Any], stock_input: str, market: str, position_percent: int, profit_loss_percent: int, consume_quota: bool = True) -> dict[str, Any]:
         stock_code, stock_name = self._canonical_stock(stock_input)
         if market != "CN":
             raise ValueError("第一版仅支持 A 股")
-        if not account_service.consume_quota(user):
+        if consume_quota and not account_service.consume_quota(user):
             raise PermissionError("今日个股分析额度已用完")
         now = self._now()
         cache_key = f"{market}:{stock_code}"
@@ -136,6 +136,10 @@ class StockAnalysisService:
         elif should_queue:
             self._queue.put_nowait(base_id)
         return self.get_job(user["id"], job_id)
+
+    def create_admin_job(self, stock_input: str) -> dict[str, Any]:
+        user = account_service.system_test_user()
+        return self.create_job(user, stock_input, "CN", 0, 0, consume_quota=False)
 
     async def _process_base(self, base_id: str) -> None:
         with self._lock:

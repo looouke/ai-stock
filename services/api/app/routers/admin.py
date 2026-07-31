@@ -248,6 +248,18 @@ async def list_stock_jobs(
     return {"count": len(items), "items": items}
 
 
+@router.post("/stock-jobs/generate")
+async def generate_stock_job(payload: dict[str, object], x_admin_token: str | None = Header(default=None)) -> dict[str, object]:
+    require_admin(x_admin_token)
+    service = stock_service_module.stock_analysis_service
+    if not service:
+        raise HTTPException(status_code=503, detail="个股分析服务未启动")
+    try:
+        return {"job": service.create_admin_job(str(payload.get("stock") or ""))}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/stock-jobs/{job_id}")
 async def get_stock_job_detail(job_id: str, x_admin_token: str | None = Header(default=None)) -> dict[str, object]:
     require_admin(x_admin_token)
