@@ -346,6 +346,25 @@
     if (quota.is_paid_user) { if (paid) paid.textContent = value; } else if (free) free.textContent = value;
   }
 
+  const stockJobStatusText = {
+    queued: "排队中",
+    running: "分析中",
+    completed: "已生成",
+    needs_review: "需复核",
+    failed: "生成失败"
+  };
+
+  function setStockJobState(job) {
+    const status = document.getElementById("statusBadge");
+    const meta = document.getElementById("reportMeta");
+    const label = stockJobStatusText[job?.status] || job?.status || "等待查询";
+    if (status) status.textContent = label;
+    if (!meta) return;
+    if (job?.status === "queued") meta.textContent = "任务已创建，正在等待分析资源。";
+    else if (job?.status === "running") meta.textContent = "智能体正在整理公开行情、公告和新闻来源，请保持当前页面。";
+    else if (["needs_review", "failed"].includes(job?.status)) meta.textContent = `本次报告未向你展示：${job.error || "智能体返回的数据未通过完整性校验。"}`;
+  }
+
   async function loadStockHistory() {
     const list = document.getElementById("stockHistoryList");
     const badge = document.getElementById("stockHistoryStatus");
@@ -353,7 +372,7 @@
     try {
       const data = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/history`);
       updateStockQuota(data.quota);
-      list.innerHTML = (data.items || []).map((item) => `<div class="market-history-day"><time>${escapeHtml(item.stock_name || item.stock_code)}</time><div class="market-history-sessions"><span>${escapeHtml(item.status)}</span>${item.report_id ? `<button class="market-report-link" type="button" data-stock-report="${escapeHtml(item.report_id)}">查看报告</button>` : `<span>${escapeHtml(item.error || "处理中")}</span>`}</div></div>`).join("") || '<span class="muted-text">暂无个股报告。</span>';
+      list.innerHTML = (data.items || []).map((item) => `<div class="market-history-day"><time>${escapeHtml(item.stock_name || item.stock_code)}</time><div class="market-history-sessions"><span>${escapeHtml(stockJobStatusText[item.status] || item.status)}</span>${item.report_id ? `<button class="market-report-link" type="button" data-stock-report="${escapeHtml(item.report_id)}">查看报告</button>` : `<span>${escapeHtml(item.error || "处理中")}</span>`}</div></div>`).join("") || '<span class="muted-text">暂无个股报告。</span>';
       badge.textContent = "已加载";
       list.querySelectorAll("[data-stock-report]").forEach((button) => button.addEventListener("click", async () => {
         const report = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(button.dataset.stockReport)}`);
@@ -366,9 +385,15 @@
   async function initStockAnalysis() {
     const form = document.getElementById("queryForm");
     if (!form) return;
+    const initialStatus = document.getElementById("statusBadge");
+    const initialMeta = document.getElementById("reportMeta");
+    if (initialStatus) initialStatus.textContent = "检查登录";
+    if (initialMeta) initialMeta.textContent = "正在确认账户登录状态。";
     try {
       const me = await authRequest("/me");
       updateStockQuota(me.quota);
+      if (initialStatus) initialStatus.textContent = "等待查询";
+      if (initialMeta) initialMeta.textContent = "输入股票代码或名称后创建分析任务，完成的报告仅对当前账户可见。";
     } catch (error) {
       window.location.href = `./login.html?next=${encodeURIComponent(`${window.location.pathname.split("/").pop() || "stock.html"}${window.location.search}`)}`;
       return;
@@ -383,7 +408,7 @@
       const submit = form.querySelector("button[type=submit]");
       if (!stock) return;
       submit.disabled = true;
-      if (status) status.textContent = "排队中";
+      setStockJobState({ status: "queued" });
       try {
         const response = await fetch(`${STOCK_ANALYSIS_API_BASE}/jobs`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stock, position_percent: Number(document.getElementById("positionSize")?.value || 0), profit_loss_percent: Number(document.getElementById("profitLoss")?.value || 0) }) });
         const data = await response.json();
@@ -393,13 +418,17 @@
         for (let count = 0; count < 90; count += 1) {
           const state = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/jobs/${encodeURIComponent(jobId)}`);
           updateStockQuota(state.quota);
-          if (status) status.textContent = { queued: "排队中", running: "分析中", completed: "已生成", needs_review: "需复核", failed: "生成失败" }[state.job.status] || state.job.status;
+          setStockJobState(state.job);
           if (state.job.status === "completed" && state.job.report_id) { renderStockReport(await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(state.job.report_id)}`)); break; }
           if (["needs_review", "failed"].includes(state.job.status)) break;
           await new Promise((resolve) => setTimeout(resolve, 2000));
         }
         await loadStockHistory();
-      } catch (error) { if (status) status.textContent = error.message || "生成失败"; }
+      } catch (error) {
+        if (status) status.textContent = "生成失败";
+        const meta = document.getElementById("reportMeta");
+        if (meta) meta.textContent = error.message || "创建分析任务失败，请稍后重试。";
+      }
       finally { submit.disabled = false; }
     });
   }

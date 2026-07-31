@@ -67,17 +67,17 @@
         <div class="report-header">
           <div>
             <p class="section-kicker">AI Report</p>
-            <h2 id="reportTitle">贵州茅台 600519</h2>
-            <p id="reportMeta">基于模拟行情和情报结构演示，后端可替换为 OpenClaw / OpenAI Agent / MCP 工具链。</p>
+            <h2 id="reportTitle">等待生成个股报告</h2>
+            <p id="reportMeta">登录后提交股票代码，系统会创建一份仅对当前账户可见的分析任务。</p>
           </div>
-          <span id="statusBadge" class="status-badge">已生成</span>
+          <span id="statusBadge" class="status-badge">等待查询</span>
         </div>
 
         <div class="market-board">
-          <div class="metric"><span>现价</span><strong id="lastPrice">1688.00</strong></div>
-          <div class="metric"><span>涨跌幅</span><strong id="changePct" class="down">-1.24%</strong></div>
-          <div class="metric"><span>成交额</span><strong>82.4 亿</strong></div>
-          <div class="metric"><span>PE-TTM</span><strong>24.6</strong></div>
+          <div class="metric"><span>现价</span><strong id="lastPrice">--</strong></div>
+          <div class="metric"><span>涨跌幅</span><strong id="changePct">--</strong></div>
+          <div class="metric"><span>成交额</span><strong>--</strong></div>
+          <div class="metric"><span>PE-TTM</span><strong>--</strong></div>
         </div>
 
         <div class="visual-row">
@@ -88,20 +88,15 @@
           </div>
           <div class="summary-panel">
             <h3>核心摘要</h3>
-            <p id="summaryText">公司基本面仍以高盈利能力和强现金流为主要特征，短期需关注消费需求、估值消化、渠道价格和市场风格切换。当前报告只提供信息整理和风险提示。</p>
+            <p id="summaryText">尚未生成报告。</p>
           </div>
         </div>
 
-        <div class="report-grid">
-          <article class="report-card"><h3>财务质量</h3><p>重点观察收入增长、毛利率、经营现金流和库存变化。若增速放缓但估值仍处高位，需提高安全边际要求。</p></article>
-          <article class="report-card"><h3>最新动向</h3><p>聚合公告、新闻、搜索 API 与企业公开资料，优先识别经营变化、重大合同、监管事项和产品进展。</p></article>
-          <article class="report-card"><h3>专利与创新</h3><p>专利线索用于观察研发方向和技术储备，但需要结合商业化进展、收入贡献和竞争格局一起判断。</p></article>
-          <article class="report-card"><h3>舆情情绪</h3><p>股吧等社区内容用于观察市场关注度和情绪分歧，因噪声较高，应降低权重并与公告、财务数据交叉验证。</p></article>
-        </div>
+        <div class="report-grid" aria-live="polite"></div>
 
         <div class="personal-note">
           <h3>个性化风险提示</h3>
-          <p id="personalizedText">当前持仓占比 25%，盈亏 -8%。若单股仓位较高，短期波动可能明显影响账户净值，建议优先评估集中度风险和可承受回撤。</p>
+          <p id="personalizedText">报告完成后将按本次填写的持仓比例与盈亏参数生成风险提示。</p>
         </div>
       </section>
 
