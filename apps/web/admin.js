@@ -1,9 +1,10 @@
 (function () {
-  const API_BASE = "http://127.0.0.1:8000/api/admin";
+  const API_BASE = "http://127.0.0.1:8100/api/admin";
   let latestItems = [];
   let latestEvents = [];
   let latestAIContent = [];
   let latestTaskPrompts = [];
+  let activeAdminView = "agent";
 
   const $ = (selector) => document.querySelector(selector);
 
@@ -23,6 +24,47 @@
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   };
+
+  const adminViews = {
+    agent: { title: "智能体管理", eyebrow: "Agent Control", description: "统一管理智能体网关、任务 Prompt 和技能路由。" },
+    calendar: { title: "财经日历", eyebrow: "Calendar Operations", description: "管理新闻采集、事件提炼、审核发布与定时任务。" },
+    market: { title: "大盘分析", eyebrow: "Market Intelligence", description: "生成、审核和发布 A 股大盘 AI 报告。" },
+    stock: { title: "个股分析", eyebrow: "Stock Intelligence", description: "查看和审核个股 AI 分析草稿与已发布内容。" },
+    member: { title: "会员服务", eyebrow: "Member Services", description: "配置会员可用的功能与服务入口。" },
+    system: { title: "审核与功能", eyebrow: "Platform Rules", description: "查看自动审核规则与站点功能控制。" }
+  };
+
+  function activateAdminView(view, updateHash = true) {
+    const config = adminViews[view] || adminViews.agent;
+    activeAdminView = adminViews[view] ? view : "agent";
+    document.querySelectorAll("[data-admin-section]").forEach((panel) => {
+      const sections = (panel.dataset.adminSection || "").split(/\s+/);
+      panel.hidden = !sections.includes(activeAdminView);
+    });
+    document.querySelectorAll("[data-admin-view]").forEach((button) => {
+      button.classList.toggle("active", button.dataset.adminView === activeAdminView);
+    });
+    const current = $("#adminSidebarCurrent");
+    const title = $("#adminWorkspaceTitle");
+    const eyebrow = $("#adminWorkspaceEyebrow");
+    const description = $("#adminWorkspaceDescription");
+    if (current) current.textContent = config.title;
+    if (title) title.textContent = config.title;
+    if (eyebrow) eyebrow.textContent = config.eyebrow;
+    if (description) description.textContent = config.description;
+
+    if (activeAdminView === "market" || activeAdminView === "stock") {
+      const moduleFilter = $("#aiContentModuleFilter");
+      if (moduleFilter) moduleFilter.value = activeAdminView;
+      updateAIContentTargetField();
+      loadAIContent();
+      if (activeAdminView === "market") {
+        loadMarketSchedulerStatus();
+        loadMarketChartSettings();
+      }
+    }
+    if (updateHash) history.replaceState(null, "", `#${activeAdminView}`);
+  }
 
   const statusLabel = {
     draft: "待审核",
@@ -760,6 +802,29 @@
       .map((item) => item.value);
   }
 
+  function updateAIContentTargetField() {
+    const field = document.querySelector("[data-ai-target-field]");
+    const module = $("#aiContentModuleFilter")?.value;
+    if (field) field.hidden = module === "market";
+  }
+
+  function updateAIContentSelectAllState() {
+    const selectAll = $("#adminAIContentSelectAll");
+    if (!selectAll) return;
+    const checks = Array.from(document.querySelectorAll("[data-ai-content-check]"));
+    const checkedCount = checks.filter((item) => item.checked).length;
+    selectAll.checked = checks.length > 0 && checkedCount === checks.length;
+    selectAll.indeterminate = checkedCount > 0 && checkedCount < checks.length;
+    selectAll.disabled = checks.length === 0;
+  }
+
+  function setAIContentSelection(checked) {
+    document.querySelectorAll("[data-ai-content-check]").forEach((item) => {
+      item.checked = checked;
+    });
+    updateAIContentSelectAllState();
+  }
+
   async function loadAIContent() {
     const list = $("#adminAIContentList");
     if (!list) return;
@@ -804,9 +869,11 @@
           <button type="button" data-ai-save="${escapeHtml(item.id)}">保存</button>
           <button type="button" data-ai-publish="${escapeHtml(item.id)}">上架</button>
           <button type="button" data-ai-unpublish="${escapeHtml(item.id)}">下架</button>
+          <button class="danger-button" type="button" data-ai-delete="${escapeHtml(item.id)}">删除</button>
         </div>
       </article>
     `).join("");
+    updateAIContentSelectAllState();
   }
 
   function moduleLabel(module) {
@@ -822,21 +889,32 @@
   async function generateAIContent() {
     const module = $("#aiContentModuleFilter")?.value || "market";
     const target = $("#aiContentTargetRef")?.value.trim() || "";
-    setAIContentStatus("生成中");
-    if (module === "market") {
-      const reportDate = $("#marketReportDate")?.value || todayKey();
-      const session = $("#marketReportSession")?.value || "收盘";
-      await request("/market/reports/generate", {
-        method: "POST",
-        body: JSON.stringify({ report_date: reportDate, session, force: true })
-      });
-    } else {
-      await request("/ai-content/generate-sample", {
-        method: "POST",
-        body: JSON.stringify({ module, target_ref: target })
-      });
+    const button = $("#adminGenerateAIContent");
+    if (button) button.disabled = true;
+    setAIContentStatus(module === "market" ? "大盘报告生成中，智能体检索可能需要数分钟" : "生成中");
+    try {
+      let result;
+      if (module === "market") {
+        const reportDate = $("#marketReportDate")?.value || todayKey();
+        const session = $("#marketReportSession")?.value || "收盘";
+        result = await request("/market/reports/generate", {
+          method: "POST",
+          body: JSON.stringify({ report_date: reportDate, session, force: true })
+        });
+      } else {
+        result = await request("/ai-content/generate-sample", {
+          method: "POST",
+          body: JSON.stringify({ module, target_ref: target })
+        });
+      }
+      await loadAIContent();
+      const generationError = result?.payload?.generation_error;
+      setAIContentStatus(generationError ? `生成失败：${generationError}` : "已生成，等待审核");
+    } catch (error) {
+      setAIContentStatus(`生成失败：${error.message || "请求异常"}`);
+    } finally {
+      if (button) button.disabled = false;
     }
-    await loadAIContent();
   }
 
   async function loadMarketSchedulerStatus() {
@@ -845,14 +923,44 @@
     try {
       const status = await request("/market/scheduler/status");
       const schedule = status.schedule || {};
+      const toggle = $("#marketSchedulerEnabled");
+      if (toggle) toggle.checked = Boolean(status.enabled);
       container.innerHTML = [
+        `<span>&#33258;&#21160;&#23450;&#26102;&#65306;${status.enabled ? "&#24050;&#21551;&#29992;" : "&#24050;&#20572;&#29992;"}</span>`,
         `<span>早盘：${escapeHtml(schedule.morning || "--")}</span>`,
         `<span>午间：${escapeHtml(schedule.midday || "--")}</span>`,
         `<span>收盘：${escapeHtml(schedule.close || "--")}</span>`,
-        `<span>${escapeHtml(status.last_success || status.last_error || "尚未执行")}</span>`
+        `<span>${escapeHtml(status.last_success || "暂无成功记录")}</span>`
       ].join("");
     } catch (error) {
-      container.innerHTML = `<span>大盘定时状态读取失败：${escapeHtml(error.message)}</span>`;
+      container.innerHTML = "";
+    }
+  }
+
+  function ensureMarketSchedulerToggle() {
+    if ($("#marketSchedulerEnabled")) return;
+    const actions = $("#adminReloadMarketScheduler")?.parentElement;
+    if (!actions) return;
+    const label = document.createElement("label");
+    label.className = "check-row";
+    label.innerHTML = '<input id="marketSchedulerEnabled" type="checkbox" /> &#21551;&#29992;&#33258;&#21160;&#23450;&#26102;&#29983;&#25104;';
+    actions.prepend(label);
+  }
+
+  async function updateMarketSchedulerEnabled(enabled) {
+    const toggle = $("#marketSchedulerEnabled");
+    if (toggle) toggle.disabled = true;
+    try {
+      await request("/market/scheduler/settings", {
+        method: "PUT",
+        body: JSON.stringify({ enabled })
+      });
+      await loadMarketSchedulerStatus();
+    } catch (error) {
+      if (toggle) toggle.checked = !enabled;
+      setAIContentStatus(`Scheduler setting failed: ${error.message || "request error"}`);
+    } finally {
+      if (toggle) toggle.disabled = false;
     }
   }
 
@@ -863,12 +971,65 @@
     await loadAIContent();
   }
 
+  function renderMarketChartSettings(settings) {
+    if ($("#marketChartProvider")) $("#marketChartProvider").value = settings.provider || "eastmoney";
+    if ($("#marketChartCacheSeconds")) $("#marketChartCacheSeconds").value = settings.cache_seconds || 300;
+    if ($("#marketChartIntradayCacheSeconds")) $("#marketChartIntradayCacheSeconds").value = settings.intraday_cache_seconds || 60;
+    if ($("#marketChartTushareToken")) $("#marketChartTushareToken").value = "";
+    const hint = $("#marketChartProviderHint");
+    if (hint) {
+      hint.textContent = settings.provider === "tushare"
+        ? (settings.tushare_configured ? "Tushare Pro Token 已配置。留空保存不会覆盖现有 Token。" : "尚未配置 Tushare Pro Token；切换后图表将无法读取。")
+        : (settings.tushare_configured ? "Tushare Pro Token 已配置，可随时切换供应商。" : "默认使用东方财富公开行情；需要时可填写 Token 后切换至 Tushare Pro。 ");
+    }
+  }
+
+  async function loadMarketChartSettings() {
+    const badge = $("#marketChartSettingsStatus");
+    if (!badge) return;
+    try {
+      const settings = await request("/market/chart-settings");
+      renderMarketChartSettings(settings);
+      badge.textContent = "已加载";
+    } catch (error) {
+      badge.textContent = "读取失败";
+    }
+  }
+
+  async function saveMarketChartSettings() {
+    const badge = $("#marketChartSettingsStatus");
+    if (badge) badge.textContent = "保存中";
+    try {
+      const settings = await request("/market/chart-settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          provider: $("#marketChartProvider")?.value || "eastmoney",
+          cache_seconds: numberValue("#marketChartCacheSeconds", 300),
+          intraday_cache_seconds: numberValue("#marketChartIntradayCacheSeconds", 60),
+          tushare_token: $("#marketChartTushareToken")?.value.trim() || null
+        })
+      });
+      renderMarketChartSettings(settings);
+      if (badge) badge.textContent = "已保存";
+    } catch (error) {
+      if (badge) badge.textContent = "保存失败";
+    }
+  }
+
   async function aiContentBulkAction(action, ids) {
     if (!ids.length) {
       setAIContentStatus("请先勾选 AI 内容");
       return;
     }
-    const path = action === "publish" ? "/ai-content/publish" : "/ai-content/unpublish";
+    if (action === "delete" && !window.confirm(`确认删除选中的 ${ids.length} 条 AI 内容吗？此操作不可恢复。`)) {
+      return;
+    }
+    const path = {
+      publish: "/ai-content/publish",
+      unpublish: "/ai-content/unpublish",
+      delete: "/ai-content/delete"
+    }[action];
+    if (!path) return;
     const result = await request(path, {
       method: "POST",
       body: JSON.stringify({ ids })
@@ -1022,6 +1183,10 @@
   }
 
   function bindEvents() {
+    ensureMarketSchedulerToggle();
+    document.querySelectorAll("[data-admin-view]").forEach((button) => {
+      button.addEventListener("click", () => activateAdminView(button.dataset.adminView || "agent"));
+    });
     $("#adminCollectCalendar")?.addEventListener("click", collectNews);
     $("#adminExtractCalendarEvents")?.addEventListener("click", extractCalendarEvents);
     $("#adminAutoReview")?.addEventListener("click", autoReview);
@@ -1073,12 +1238,26 @@
     $("#adminAutoReviewAIContent")?.addEventListener("click", autoReviewAIContent);
     $("#adminPublishAIContent")?.addEventListener("click", () => aiContentBulkAction("publish", selectedAIContentIds()));
     $("#adminUnpublishAIContent")?.addEventListener("click", () => aiContentBulkAction("unpublish", selectedAIContentIds()));
+    $("#adminDeleteAIContent")?.addEventListener("click", () => aiContentBulkAction("delete", selectedAIContentIds()));
     $("#adminRefreshAIContent")?.addEventListener("click", loadAIContent);
+    $("#adminAIContentSelectAll")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement) setAIContentSelection(target.checked);
+    });
     $("#adminReloadMarketScheduler")?.addEventListener("click", loadMarketSchedulerStatus);
+    $("#adminSaveMarketChartSettings")?.addEventListener("click", saveMarketChartSettings);
+    $("#adminReloadMarketChartSettings")?.addEventListener("click", loadMarketChartSettings);
+    $("#marketSchedulerEnabled")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement) updateMarketSchedulerEnabled(target.checked);
+    });
     document.querySelectorAll("[data-run-market-session]").forEach((button) => {
       button.addEventListener("click", () => runMarketScheduler(button.dataset.runMarketSession || "收盘"));
     });
-    $("#aiContentModuleFilter")?.addEventListener("change", loadAIContent);
+    $("#aiContentModuleFilter")?.addEventListener("change", () => {
+      updateAIContentTargetField();
+      loadAIContent();
+    });
     $("#aiContentStatusFilter")?.addEventListener("change", loadAIContent);
     $("#adminCalendarStatusFilter")?.addEventListener("change", loadItems);
     $("#adminCalendarSourceFilter")?.addEventListener("change", loadItems);
@@ -1143,9 +1322,18 @@
       const saveId = target.dataset.aiSave;
       const publishId = target.dataset.aiPublish;
       const unpublishId = target.dataset.aiUnpublish;
+      const deleteId = target.dataset.aiDelete;
       if (saveId) await saveAIContent(saveId);
       if (publishId) await aiContentBulkAction("publish", [publishId]);
       if (unpublishId) await aiContentBulkAction("unpublish", [unpublishId]);
+      if (deleteId) await aiContentBulkAction("delete", [deleteId]);
+    });
+
+    $("#adminAIContentList")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.matches("[data-ai-content-check]")) {
+        updateAIContentSelectAllState();
+      }
     });
   }
 
@@ -1159,11 +1347,14 @@
       eventDateInput.value = dateInput?.value || todayKey();
     }
     bindEvents();
+    const initialView = window.location.hash.slice(1);
+    activateAdminView(adminViews[initialView] ? initialView : "agent", false);
     loadAgentSettings();
     loadTaskPrompts();
     loadAIContent();
     if ($("#marketReportDate")) $("#marketReportDate").value = todayKey();
     loadMarketSchedulerStatus();
+    loadMarketChartSettings();
     loadSettings();
     loadSchedulerStatus();
     loadItems();

@@ -59,13 +59,37 @@ curl -s http://127.0.0.1:8765/tasks | python3 -m json.tool
 }
 ```
 
-`tools` is optional. When it is empty, the task prompt in `instructions` should describe the information-gathering rules and the bridge/agent may choose suitable PicoClaw skills by itself. When `tools` is provided, treat it as the preferred or restricted skill list for that task.
+`tools` is optional. When it is empty, the task prompt in `instructions` should describe the information-gathering rules and the bridge/agent may choose suitable skills by itself. In Hermes mode, website values are treated as aliases and are only passed to `hermes --skills` after `HERMES_SKILL_MAP` maps them to real Hermes skill IDs. This avoids an unknown UI alias stalling a report. Set `HERMES_PASS_THROUGH_SKILLS=true` only when the website values are already exact Hermes skill IDs.
 
 ### Agent Prompt Execution
 
 `calendar_event_extract` now consumes the website-provided `instructions` / `input.requirements` prompt before falling back to local keyword rules.
 
-To enable real PicoClaw/LLM analysis, configure one of the following environment variables in the PicoClaw skill runtime:
+### Hermes Agent (recommended)
+
+Hermes supports one-shot execution through `hermes --oneshot`, which prints only the final answer. The Bridge invokes it directly and requires that the final answer be strict JSON.
+
+```bash
+# In the WSL shell that starts api-bridge.
+export HERMES_AGENT_CMD='hermes'
+
+# Full market reports can take longer than a one-shot health check.
+# Optional; defaults to 240 seconds when omitted.
+export MARKET_REPORT_TIMEOUT_SECONDS=240
+
+# Optional: translate website tool aliases to installed Hermes skill IDs.
+# The values must match names shown by: hermes skills list
+export HERMES_SKILL_MAP='{"market-data":"akshare-market","news-search":"web-search"}'
+
+# Only use this when values entered in the website are exact Hermes skill IDs.
+# export HERMES_PASS_THROUGH_SKILLS=true
+```
+
+`HERMES_AGENT_CMD` may include Hermes flags, for example `hermes --provider openrouter`. Do not put `--oneshot` in it; the Bridge adds that flag and the full prompt itself. If the task has no `tools`, Hermes selects from its enabled skills according to the Prompt.
+
+### PicoClaw / Generic LLM Compatibility
+
+To enable the older stdin-command integration, configure one of the following environment variables:
 
 ```bash
 export PICOCLAW_AGENT_CMD='your-picoclaw-or-llm-command --json'
@@ -96,7 +120,14 @@ The bridge sends the full prompt to that command through `stdin`. The command mu
 }
 ```
 
-If no command is configured, the response will include `analysis_mode: "local_fallback"` and `agent_status: "no_agent_command"`.
+If neither Hermes nor a compatible command is configured, the response includes `agent_status: "no_agent_command"`.
+
+### WSL2 Migration
+
+1. Copy this complete `api-bridge/` folder to `~/.hermes/skills/api-bridge/` in WSL.
+2. Set `HERMES_AGENT_CMD='hermes'` and optional `HERMES_SKILL_MAP` in the service environment.
+3. Start `./start.sh`; the Bridge listens on port `8765` and is separate from the Hermes Dashboard on port `9119`.
+4. From Windows, test `http://127.0.0.1:8765/health`, then set the website Agent endpoint to `http://127.0.0.1:8765/task`.
 
 ### Standard Response Contract
 
@@ -272,7 +303,7 @@ curl -s -X POST http://127.0.0.1:8765/task \
   -d '{"task":"market_brief_generate","input":{"date":"2026-06-20","market":"A股","session":"早盘"}}' | python3 -m json.tool
 
 # 大盘报告：网站会传入管理员 Prompt、允许技能和输出 JSON 契约。
-# 需配置 PICOCLAW_AGENT_CMD / PICOCLAW_LLM_CMD / API_BRIDGE_LLM_CMD，
+# 需配置 HERMES_AGENT_CMD 或 PICOCLAW_AGENT_CMD / PICOCLAW_LLM_CMD / API_BRIDGE_LLM_CMD，
 # 否则 Bridge 返回 market_open=false，网站只保留失败草稿，不会发布。
 curl -s -X POST http://127.0.0.1:8765/task \
   -H "Content-Type: application/json" \

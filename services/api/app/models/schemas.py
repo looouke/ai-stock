@@ -191,6 +191,17 @@ class AdminAgentStatus(BaseModel):
     message: str
 
 
+class AdminMarketSchedulerSettings(BaseModel):
+    enabled: bool
+
+
+class AdminMarketChartSettings(BaseModel):
+    provider: str = "eastmoney"
+    cache_seconds: int = Field(default=300, ge=30, le=3600)
+    intraday_cache_seconds: int = Field(default=60, ge=15, le=600)
+    tushare_token: str | None = Field(default=None, max_length=256)
+
+
 class AdminAIContentItem(BaseModel):
     id: str
     module: str

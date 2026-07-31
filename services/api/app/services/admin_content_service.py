@@ -132,9 +132,14 @@ class AdminContentService:
         items = list(self._content_pool.values())
         if module:
             items = [item for item in items if item.module == module]
+        # Older builds could create a static market placeholder through the
+        # generic sample endpoint. It is not an agent result and must never
+        # be mistaken for a generated market report in the review workflow.
+        if module == "market":
+            items = [item for item in items if not self._is_legacy_market_sample(item)]
         if status:
             items = [item for item in items if item.status == status]
-        items.sort(key=lambda item: (item.status != "draft", item.updated_at), reverse=True)
+        items.sort(key=lambda item: item.updated_at, reverse=True)
         return AdminAIContentResponse(count=len(items), items=items)
 
     def update_ai_content(self, item_id: str, payload: AdminAIContentUpdate) -> AdminAIContentItem:
@@ -155,6 +160,20 @@ class AdminContentService:
     def unpublish_ai_content(self, payload: AdminCalendarBulkAction) -> AdminCalendarActionResponse:
         return self._set_status(payload.ids, "offline", "管理员下架")
 
+    def delete_ai_content(self, payload: AdminCalendarBulkAction) -> AdminCalendarActionResponse:
+        affected = 0
+        for item_id in payload.ids:
+            if item_id in self._content_pool:
+                del self._content_pool[item_id]
+                affected += 1
+        if affected:
+            self._save_store()
+        return AdminCalendarActionResponse(
+            status="ok",
+            affected=affected,
+            message=f"已删除 {affected} 条 AI 内容",
+        )
+
     def auto_review_ai_content(self, module: str | None = None) -> AdminCalendarActionResponse:
         candidates = [
             item
@@ -166,6 +185,8 @@ class AdminContentService:
     async def generate_sample_ai_content(self, payload: AdminAIContentGenerateRequest) -> AdminAIContentItem:
         now = self._now()
         module = payload.module or "market"
+        if module == "market":
+            raise ValueError("Market reports must be generated through /market/reports/generate")
         target_ref = payload.target_ref.strip() or self._default_target_ref(module)
         title, summary, body, task_name = self._sample_content(module, target_ref)
         item = AdminAIContentItem(
@@ -186,6 +207,16 @@ class AdminContentService:
         self._content_pool[item.id] = item
         self._save_store()
         return item
+
+    @staticmethod
+    def _is_legacy_market_sample(item: AdminAIContentItem) -> bool:
+        """Recognize the pre-Bridge demo record without hiding real failures."""
+        return (
+            item.module == "market"
+            and item.task_name == "market_analysis"
+            and not item.payload
+            and item.source in {"Agent", "Agent output pool", "Agent 输出池"}
+        )
 
     def add_agent_output(
         self,

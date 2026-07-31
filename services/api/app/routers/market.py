@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query
 
 from app.routers.admin import market_service
+from app.services.market_chart_service import market_chart_service
 
 router = APIRouter()
 
@@ -17,6 +18,30 @@ async def latest_market_report() -> dict:
 async def market_report_history(limit: int = Query(6, ge=1, le=20)) -> dict:
     items = market_service.published_history(limit)
     return {"count": len(items), "items": [item.model_dump() for item in items]}
+
+
+@router.get("/recent")
+async def market_recent_reports(days: int = Query(5, ge=1, le=10)) -> dict:
+    groups = market_service.published_recent_days(days)
+    return {
+        "count": len(groups),
+        "days": [
+            {"date": group["date"], "items": [item.model_dump() for item in group["items"]]}
+            for group in groups
+        ],
+    }
+
+
+@router.get("/chart")
+async def market_chart(
+    market: str = Query("sh", pattern="^(sh|sz|cyb)$"),
+    period: str = Query("day", pattern="^(day|intraday)$"),
+    limit: int = Query(60, ge=30, le=240),
+) -> dict:
+    try:
+        return await market_chart_service.get_chart(market, limit, period)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Market chart unavailable: {str(exc)[:160]}") from exc
 
 
 @router.get("/reports/{item_id}")

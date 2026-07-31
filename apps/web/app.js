@@ -1,10 +1,13 @@
 (function () {
-  const CALENDAR_API_BASE = "http://127.0.0.1:8000/api/calendar";
-  const SEARCH_API_BASE = "http://127.0.0.1:8000/api/search";
-  const MARKET_API_BASE = "http://127.0.0.1:8000/api/market";
+  const CALENDAR_API_BASE = "http://127.0.0.1:8100/api/calendar";
+  const SEARCH_API_BASE = "http://127.0.0.1:8100/api/search";
+  const MARKET_API_BASE = "http://127.0.0.1:8100/api/market";
 
   const eventCache = new Map();
   const summaryCache = new Map();
+  let activeChartMarket = "sh";
+  let activeChartPeriod = "intraday";
+  let activeChartIndicator = "macd";
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -296,6 +299,300 @@
     if (note) note.textContent = `AI 观察：${snapshot.brief || "暂无该市场解读。"}`;
   }
 
+  function movingAverage(candles, size, index) {
+    if (index < size - 1) return null;
+    let total = 0;
+    for (let offset = index - size + 1; offset <= index; offset += 1) total += Number(candles[offset].close || 0);
+    return total / size;
+  }
+
+  function drawMarketKline(candles) {
+    const canvas = document.getElementById("marketKlineCanvas");
+    if (!canvas || !candles.length) return;
+    const bounds = canvas.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(bounds.width));
+    const height = Math.max(1, Math.round(bounds.height));
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const padding = { left: 12, right: 56, top: 14, bottom: 18 };
+    const priceHeight = Math.round((height - padding.top - padding.bottom) * 0.72);
+    const volumeTop = padding.top + priceHeight + 12;
+    const volumeHeight = height - volumeTop - padding.bottom;
+    const highs = candles.map((item) => Number(item.high));
+    const lows = candles.map((item) => Number(item.low));
+    const maxPrice = Math.max(...highs);
+    const minPrice = Math.min(...lows);
+    const range = Math.max(maxPrice - minPrice, 1) * 1.06;
+    const center = (maxPrice + minPrice) / 2;
+    const topPrice = center + range / 2;
+    const bottomPrice = center - range / 2;
+    const chartWidth = width - padding.left - padding.right;
+    const step = chartWidth / candles.length;
+    const candleWidth = Math.max(2, Math.min(10, step * 0.62));
+    const priceY = (value) => padding.top + ((topPrice - value) / range) * priceHeight;
+
+    ctx.strokeStyle = "rgba(121, 139, 151, 0.28)";
+    ctx.fillStyle = "#75818c";
+    ctx.font = "11px Inter, PingFang SC, Microsoft YaHei, sans-serif";
+    ctx.textAlign = "left";
+    for (let row = 0; row <= 4; row += 1) {
+      const y = padding.top + (priceHeight / 4) * row;
+      ctx.beginPath();
+      ctx.moveTo(padding.left, y);
+      ctx.lineTo(width - padding.right + 4, y);
+      ctx.stroke();
+      const value = topPrice - (range / 4) * row;
+      ctx.fillText(value.toFixed(2), width - padding.right + 8, y + 4);
+    }
+
+    const maxVolume = Math.max(...candles.map((item) => Number(item.volume || 0)), 1);
+    candles.forEach((item, index) => {
+      const x = padding.left + step * index + step / 2;
+      const up = Number(item.close) >= Number(item.open);
+      const color = up ? "#c33b32" : "#16875d";
+      const highY = priceY(Number(item.high));
+      const lowY = priceY(Number(item.low));
+      const openY = priceY(Number(item.open));
+      const closeY = priceY(Number(item.close));
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, highY);
+      ctx.lineTo(x, lowY);
+      ctx.stroke();
+      const bodyY = Math.min(openY, closeY);
+      const bodyHeight = Math.max(1, Math.abs(closeY - openY));
+      ctx.fillRect(x - candleWidth / 2, bodyY, candleWidth, bodyHeight);
+      const barHeight = (Number(item.volume || 0) / maxVolume) * volumeHeight;
+      ctx.globalAlpha = 0.52;
+      ctx.fillRect(x - candleWidth / 2, volumeTop + volumeHeight - barHeight, candleWidth, barHeight);
+      ctx.globalAlpha = 1;
+    });
+
+    [[5, "#d88a20"], [20, "#2557a7"]].forEach(([size, color]) => {
+      ctx.beginPath();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      let drawing = false;
+      candles.forEach((item, index) => {
+        const average = movingAverage(candles, size, index);
+        if (average === null) return;
+        const x = padding.left + step * index + step / 2;
+        const y = priceY(average);
+        if (!drawing) { ctx.moveTo(x, y); drawing = true; } else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    });
+    ctx.fillStyle = "#d88a20";
+    ctx.fillText("MA5", padding.left, padding.top + 11);
+    ctx.fillStyle = "#2557a7";
+    ctx.fillText("MA20", padding.left + 34, padding.top + 11);
+  }
+
+  function chartCanvas() {
+    const canvas = document.getElementById("marketKlineCanvas");
+    if (!canvas) return null;
+    const bounds = canvas.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(bounds.width));
+    const height = Math.max(1, Math.round(bounds.height));
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    return { ctx, width, height };
+  }
+
+  function drawGrid(ctx, left, right, top, height, min, max) {
+    ctx.font = "11px Inter, PingFang SC, Microsoft YaHei, sans-serif";
+    ctx.textAlign = "left";
+    for (let row = 0; row <= 4; row += 1) {
+      const y = top + (height / 4) * row;
+      ctx.strokeStyle = "rgba(121, 139, 151, 0.24)";
+      ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+      ctx.fillStyle = "#75818c";
+      ctx.fillText((max - ((max - min) / 4) * row).toFixed(2), right + 6, y + 4);
+    }
+  }
+
+  function ema(values, period) {
+    const factor = 2 / (period + 1);
+    let previous = null;
+    return values.map((value) => {
+      previous = previous === null ? value : value * factor + previous * (1 - factor);
+      return previous;
+    });
+  }
+
+  function rsi(values, period) {
+    return values.map((value, index) => {
+      if (index < period) return null;
+      let gain = 0; let loss = 0;
+      for (let cursor = index - period + 1; cursor <= index; cursor += 1) {
+        const diff = values[cursor] - values[cursor - 1];
+        if (diff >= 0) gain += diff; else loss -= diff;
+      }
+      if (!loss) return 100;
+      const relative = gain / loss;
+      return 100 - (100 / (1 + relative));
+    });
+  }
+
+  function drawSeries(ctx, values, xFor, yFor, color) {
+    let started = false;
+    ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+    values.forEach((value, index) => {
+      if (value === null || !Number.isFinite(value)) return;
+      if (!started) { ctx.moveTo(xFor(index), yFor(value)); started = true; } else ctx.lineTo(xFor(index), yFor(value));
+    });
+    ctx.stroke();
+  }
+
+  function drawDailyChart(candles) {
+    const target = chartCanvas();
+    if (!target || !candles.length) return;
+    const { ctx, width, height } = target;
+    const left = 10; const right = width - 58; const top = 12;
+    const mainHeight = Math.round(height * 0.54); const volumeTop = top + mainHeight + 10;
+    const volumeHeight = Math.round(height * 0.15); const indicatorTop = volumeTop + volumeHeight + 18;
+    const indicatorHeight = height - indicatorTop - 14;
+    const prices = candles.flatMap((item) => [Number(item.high), Number(item.low)]);
+    const rawMin = Math.min(...prices); const rawMax = Math.max(...prices); const padding = Math.max((rawMax - rawMin) * 0.06, 1);
+    const minPrice = rawMin - padding; const maxPrice = rawMax + padding;
+    const xFor = (index) => left + ((right - left) / candles.length) * (index + 0.5);
+    const priceY = (value) => top + ((maxPrice - value) / (maxPrice - minPrice)) * mainHeight;
+    drawGrid(ctx, left, right, top, mainHeight, minPrice, maxPrice);
+    const step = (right - left) / candles.length; const bodyWidth = Math.max(2, Math.min(10, step * 0.62));
+    const maxVolume = Math.max(...candles.map((item) => Number(item.volume || 0)), 1);
+    candles.forEach((item, index) => {
+      const x = xFor(index); const up = Number(item.close) >= Number(item.open); const color = up ? "#c33b32" : "#16875d";
+      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, priceY(Number(item.high))); ctx.lineTo(x, priceY(Number(item.low))); ctx.stroke();
+      const openY = priceY(Number(item.open)); const closeY = priceY(Number(item.close));
+      ctx.fillRect(x - bodyWidth / 2, Math.min(openY, closeY), bodyWidth, Math.max(1, Math.abs(closeY - openY)));
+      const barHeight = (Number(item.volume || 0) / maxVolume) * volumeHeight;
+      ctx.globalAlpha = 0.52; ctx.fillRect(x - bodyWidth / 2, volumeTop + volumeHeight - barHeight, bodyWidth, barHeight); ctx.globalAlpha = 1;
+    });
+    const closes = candles.map((item) => Number(item.close));
+    [[5, "#d88a20", "MA5"], [10, "#7b5ca7", "MA10"], [20, "#2557a7", "MA20"]].forEach(([size, color, label], offset) => {
+      drawSeries(ctx, closes.map((_, index) => movingAverage(candles, size, index)), xFor, priceY, color);
+      ctx.fillStyle = color; ctx.font = "11px Inter, sans-serif"; ctx.fillText(label, left + offset * 38, top + 11);
+    });
+    drawIndicator(ctx, closes, xFor, indicatorTop, indicatorHeight, left, right);
+  }
+
+  function drawIndicator(ctx, closes, xFor, top, height, left, right) {
+    if (activeChartIndicator === "rsi") {
+      const rsi6 = rsi(closes, 6); const rsi12 = rsi(closes, 12);
+      ctx.strokeStyle = "rgba(121, 139, 151, 0.24)";
+      [30, 50, 70].forEach((value) => { const y = top + ((100 - value) / 100) * height; ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke(); });
+      const yFor = (value) => top + ((100 - value) / 100) * height;
+      drawSeries(ctx, rsi6, xFor, yFor, "#d88a20"); drawSeries(ctx, rsi12, xFor, yFor, "#2557a7");
+      ctx.fillStyle = "#d88a20"; ctx.fillText("RSI6", left, top + 11); ctx.fillStyle = "#2557a7"; ctx.fillText("RSI12", left + 36, top + 11);
+      return;
+    }
+    const fast = ema(closes, 12); const slow = ema(closes, 26); const dif = closes.map((_, index) => fast[index] - slow[index]); const dea = ema(dif, 9); const histogram = dif.map((value, index) => (value - dea[index]) * 2);
+    const maximum = Math.max(...histogram.map(Math.abs), ...dif.map(Math.abs), ...dea.map(Math.abs), 0.01); const yFor = (value) => top + height / 2 - (value / maximum) * (height * 0.42);
+    ctx.strokeStyle = "rgba(121, 139, 151, 0.34)"; ctx.beginPath(); ctx.moveTo(left, yFor(0)); ctx.lineTo(right, yFor(0)); ctx.stroke();
+    const step = (right - left) / closes.length;
+    histogram.forEach((value, index) => { ctx.fillStyle = value >= 0 ? "rgba(195,59,50,.62)" : "rgba(22,135,93,.62)"; ctx.fillRect(xFor(index) - Math.max(1, step * .28), Math.min(yFor(0), yFor(value)), Math.max(2, step * .56), Math.max(1, Math.abs(yFor(value) - yFor(0)))); });
+    drawSeries(ctx, dif, xFor, yFor, "#d88a20"); drawSeries(ctx, dea, xFor, yFor, "#2557a7");
+    ctx.fillStyle = "#d88a20"; ctx.fillText("DIF", left, top + 11); ctx.fillStyle = "#2557a7"; ctx.fillText("DEA", left + 28, top + 11); ctx.fillStyle = "#75818c"; ctx.fillText("MACD", left + 58, top + 11);
+  }
+
+  function drawIntradayChart(points, previousClose) {
+    const target = chartCanvas();
+    if (!target || !points.length) return;
+    const { ctx, width, height } = target;
+    const left = 10; const right = width - 58; const top = 12; const mainHeight = Math.round(height * .72); const volumeTop = top + mainHeight + 12; const volumeHeight = height - volumeTop - 14;
+    const values = points.flatMap((item) => [Number(item.price), Number(item.average_price || item.price), Number(previousClose || item.price)]);
+    const rawMin = Math.min(...values); const rawMax = Math.max(...values); const padding = Math.max((rawMax - rawMin) * .08, 1);
+    const minPrice = rawMin - padding; const maxPrice = rawMax + padding; const xFor = (index) => left + ((right - left) / Math.max(1, points.length - 1)) * index; const yFor = (value) => top + ((maxPrice - value) / (maxPrice - minPrice)) * mainHeight;
+    drawGrid(ctx, left, right, top, mainHeight, minPrice, maxPrice);
+    if (previousClose) { ctx.setLineDash([4, 4]); ctx.strokeStyle = "#9da8b1"; ctx.beginPath(); ctx.moveTo(left, yFor(previousClose)); ctx.lineTo(right, yFor(previousClose)); ctx.stroke(); ctx.setLineDash([]); }
+    drawSeries(ctx, points.map((item) => Number(item.price)), xFor, yFor, "#c33b32");
+    const averages = points.map((item) => Number(item.average_price)); if (averages.some(Number.isFinite)) drawSeries(ctx, averages, xFor, yFor, "#2557a7");
+    const maxVolume = Math.max(...points.map((item) => Number(item.volume || 0)), 1); const step = (right - left) / points.length;
+    points.forEach((item, index) => { const bar = (Number(item.volume || 0) / maxVolume) * volumeHeight; const up = index === 0 ? Number(item.price) >= previousClose : Number(item.price) >= Number(points[index - 1].price); ctx.fillStyle = up ? "rgba(195,59,50,.54)" : "rgba(22,135,93,.54)"; ctx.fillRect(xFor(index) - Math.max(1, step * .28), volumeTop + volumeHeight - bar, Math.max(2, step * .56), bar); });
+    ctx.fillStyle = "#c33b32"; ctx.font = "11px Inter, sans-serif"; ctx.fillText("价格", left, top + 11); ctx.fillStyle = "#2557a7"; ctx.fillText("均价", left + 28, top + 11);
+    [["09:30", left], ["11:30", left + (right - left) * .48], ["13:00", left + (right - left) * .52], ["15:00", right - 24]].forEach(([time, x]) => { ctx.fillStyle = "#75818c"; ctx.fillText(time, x, height - 3); });
+  }
+
+  async function loadMarketChart(market = activeChartMarket, period = activeChartPeriod) {
+    const status = document.getElementById("marketChartStatus");
+    activeChartMarket = market;
+    activeChartPeriod = period;
+    if (!document.getElementById("marketKlineCanvas")) return;
+    if (status) status.textContent = "正在读取真实行情数据。";
+    try {
+      const chart = await fetchJson(`${MARKET_API_BASE}/chart?market=${encodeURIComponent(market)}&period=${encodeURIComponent(period)}&limit=60`);
+      if (market !== activeChartMarket || period !== activeChartPeriod) return;
+      const latest = chart.latest || {};
+      const name = document.getElementById("marketIndexName");
+      const value = document.getElementById("marketIndexValue");
+      const change = document.getElementById("marketChangeValue");
+      const box = document.getElementById("marketChangeBox");
+      if (name) name.textContent = chart.index_name || "--";
+      if (value) value.textContent = Number(latest.close || latest.price || 0).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+      const changePercent = period === "intraday" && Number(chart.previous_close)
+        ? ((Number(latest.price || 0) - Number(chart.previous_close)) / Number(chart.previous_close)) * 100
+        : Number(latest.change_percent || 0);
+      const changeText = `${changePercent >= 0 ? "+" : ""}${changePercent.toFixed(2)}%`;
+      if (change) change.textContent = changeText;
+      if (box) box.classList.toggle("down", changePercent < 0);
+      if (period === "intraday") drawIntradayChart(Array.isArray(chart.points) ? chart.points : [], Number(chart.previous_close || 0));
+      else drawDailyChart(Array.isArray(chart.candles) ? chart.candles : []);
+      const providerName = { eastmoney: "东方财富公开行情", tencent: "腾讯财经公开行情", tushare: "Tushare Pro" }[chart.provider] || chart.provider;
+      if (status) status.textContent = `${chart.data_as_of || "--"} ${period === "intraday" ? "分时" : "日K"}｜${providerName}${chart.stale ? "｜最近交易日" : ""}${chart.cached ? "｜缓存" : ""}`;
+    } catch (error) {
+      if (market !== activeChartMarket || period !== activeChartPeriod) return;
+      if (status) status.textContent = "真实行情暂不可用，请稍后刷新。";
+    }
+  }
+
+  function initMarketChart() {
+    const canvas = document.getElementById("marketKlineCanvas");
+    if (!canvas) return;
+    const periodButtons = Array.from(document.querySelectorAll("[data-chart-period]"));
+    const indicatorButtons = Array.from(document.querySelectorAll("[data-chart-indicator]"));
+    const indicatorGroup = document.querySelector(".market-indicator-switch");
+    const renderControls = () => {
+      periodButtons.forEach((button) => {
+        const selected = button.dataset.chartPeriod === activeChartPeriod;
+        button.classList.toggle("active", selected);
+        button.setAttribute("aria-selected", String(selected));
+      });
+      indicatorButtons.forEach((button) => {
+        const selected = button.dataset.chartIndicator === activeChartIndicator;
+        button.classList.toggle("active", selected);
+        button.setAttribute("aria-selected", String(selected));
+      });
+      indicatorGroup?.classList.toggle("is-disabled", activeChartPeriod !== "day");
+    };
+    periodButtons.forEach((button) => button.addEventListener("click", () => {
+      activeChartPeriod = button.dataset.chartPeriod || "intraday";
+      renderControls();
+      loadMarketChart(activeChartMarket, activeChartPeriod);
+    }));
+    indicatorButtons.forEach((button) => button.addEventListener("click", () => {
+      activeChartIndicator = button.dataset.chartIndicator || "macd";
+      renderControls();
+      if (activeChartPeriod === "day") loadMarketChart(activeChartMarket, "day");
+    }));
+    renderControls();
+    loadMarketChart("sh", activeChartPeriod);
+    window.addEventListener("resize", () => loadMarketChart(activeChartMarket, activeChartPeriod));
+  }
+
   async function initMarketDigest() {
     const digest = document.getElementById("homeMarketDigest");
     const time = document.getElementById("homeMarketDigestTime");
@@ -328,7 +625,6 @@
     const time = document.getElementById("marketTime");
     const title = document.getElementById("marketReportTitle");
     const sections = document.getElementById("marketReportSections");
-    const sources = document.getElementById("marketReportSources");
     if (analysis) analysis.textContent = payload.summary || item.summary || "暂无报告摘要。";
     if (time) time.textContent = `${sessionText(payload)}｜生成于 ${payload.generated_at || item.updated_at || "--"}`;
     if (title) title.textContent = item.title || "完整分析报告";
@@ -342,15 +638,12 @@
       const entries = Array.isArray(payload.sections) ? payload.sections : [];
       sections.innerHTML = entries.map((section) => `<article class="report-card"><h3>${escapeHtml(section.title)}</h3><p>${escapeHtml(section.body)}</p></article>`).join("") || `<p>${escapeHtml(item.body || "暂无报告正文。")}</p>`;
     }
-    if (sources) {
-      const entries = Array.isArray(payload.sources) ? payload.sources : [];
-      sources.innerHTML = entries.map((source) => `<a href="${escapeHtml(source.url)}" target="_blank" rel="noreferrer">${escapeHtml(source.source_name || "来源")}｜${escapeHtml(source.title)}</a>`).join("") || '<span class="muted-text">暂无可核验来源。</span>';
-    }
     let active = "沪市";
     const tabs = Array.from(document.querySelectorAll("[data-market]"));
     const renderTab = (market) => {
       active = market;
       setMarketTabValues(marketSnapshot(payload, market));
+      loadMarketChart({ "沪市": "sh", "深市": "sz", "创业板": "cyb" }[market] || "sh");
       tabs.forEach((tab) => {
         const selected = tab.dataset.market === ({ "沪市": "sh", "深市": "sz", "创业板": "cyb" }[market]);
         tab.classList.toggle("active", selected);
@@ -365,18 +658,37 @@
     const history = document.getElementById("marketHistoryList");
     if (!history) return;
     try {
-      const [latest, historyData] = await Promise.all([fetchJson(`${MARKET_API_BASE}/latest`), fetchJson(`${MARKET_API_BASE}/history?limit=6`)]);
+      const [latest, recentData] = await Promise.all([fetchJson(`${MARKET_API_BASE}/latest`), fetchJson(`${MARKET_API_BASE}/recent?days=5`)]);
       renderMarketReport(latest);
-      const items = historyData.items || [];
-      history.innerHTML = items.map((item) => `<button type="button" data-market-history="${escapeHtml(item.id)}">${escapeHtml(sessionText(item.payload))}｜${escapeHtml(item.summary)}</button>`).join("") || '<span class="muted-text">暂无已上架收盘分析。</span>';
+      const sessions = ["早盘", "午间", "收盘"];
+      const groups = Array.isArray(recentData.days) ? recentData.days : [];
+      history.innerHTML = groups.map((group) => {
+        const reports = Array.isArray(group.items) ? group.items : [];
+        const bySession = new Map(reports.map((item) => [String(item?.payload?.session || ""), item]));
+        const dateLabel = String(group.date || "").replace(/-/g, ".");
+        const links = sessions.map((session) => {
+          const item = bySession.get(session);
+          return item
+            ? `<button type="button" class="market-report-link" data-market-history="${escapeHtml(item.id)}">${session}</button>`
+            : `<span class="market-report-missing">${session} 暂无</span>`;
+        }).join("");
+        return `<div class="market-history-day"><time datetime="${escapeHtml(group.date || "")}">${escapeHtml(dateLabel)}</time><div class="market-history-sessions">${links}</div></div>`;
+      }).join("") || '<span class="muted-text">暂无已上架市场分析。</span>';
       history.querySelectorAll("[data-market-history]").forEach((button) => button.addEventListener("click", async () => {
-        const report = await fetchJson(`${MARKET_API_BASE}/reports/${encodeURIComponent(button.dataset.marketHistory)}`);
-        renderMarketReport(report);
+        try {
+          const report = await fetchJson(`${MARKET_API_BASE}/reports/${encodeURIComponent(button.dataset.marketHistory)}`);
+          renderMarketReport(report);
+          history.querySelectorAll("[data-market-history]").forEach((item) => item.classList.toggle("active", item === button));
+          document.getElementById("marketReportTitle")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        } catch (error) {
+          button.textContent = "报告暂不可用";
+          button.disabled = true;
+        }
       }));
     } catch (error) {
       const analysis = document.getElementById("marketAnalysis");
       if (analysis) analysis.textContent = "暂无已上架大盘 AI 分析报告，请在后台生成并审核后发布。";
-      history.innerHTML = '<span class="muted-text">暂无已上架收盘分析。</span>';
+      history.innerHTML = '<span class="muted-text">暂无已上架市场分析。</span>';
     }
   }
 
@@ -512,6 +824,7 @@
     initStockEntry();
     initMarketDigest();
     initMarketPage();
+    initMarketChart();
     initMemberEntry();
     initGuessCard();
     initOpenClawSearchLinks();

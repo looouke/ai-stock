@@ -22,9 +22,11 @@ class MarketScheduler:
         self._lock = asyncio.Lock()
         self._last_error = ""
         self._last_success = ""
+        state = self._load_state()
+        self._enabled = bool(state.get("enabled", settings.market_scheduler_enabled))
 
     def start(self) -> None:
-        if not settings.market_scheduler_enabled or self._task:
+        if not self._enabled or self._task:
             return
         self._stop_event = asyncio.Event()
         self._task = asyncio.create_task(self._run_loop())
@@ -37,10 +39,22 @@ class MarketScheduler:
         self._task = None
         self._stop_event = None
 
+    async def set_enabled(self, enabled: bool) -> dict[str, object]:
+        self._enabled = bool(enabled)
+        state = self._load_state()
+        state["enabled"] = self._enabled
+        self._save_state(state)
+        if self._enabled:
+            self.start()
+        else:
+            await self.stop()
+        return self.status()
+
     def status(self) -> dict[str, object]:
         state = self._load_state()
         return {
-            "enabled": settings.market_scheduler_enabled,
+            "enabled": self._enabled,
+            "configured_enabled": settings.market_scheduler_enabled,
             "running": self._task is not None and not self._task.done(),
             "timezone": "Asia/Shanghai",
             "schedule": {"morning": settings.market_scheduler_morning_time, "midday": settings.market_scheduler_midday_time, "close": settings.market_scheduler_close_time},

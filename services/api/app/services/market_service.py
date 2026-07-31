@@ -57,7 +57,9 @@ class MarketReportService:
         client = OpenClawAgentClient(
             settings.endpoint,
             api_key=settings.api_key or None,
-            timeout_seconds=settings.timeout_seconds,
+            # Full reports may invoke several agent skills and source lookups.
+            # Keep this longer than the Bridge default (240 seconds).
+            timeout_seconds=max(settings.timeout_seconds, 270),
         )
         try:
             response = await client.run_task(
@@ -68,7 +70,8 @@ class MarketReportService:
                 instructions=instructions,
             )
         except Exception as exc:
-            return self._save_failed_draft(date_text, session, f"PicoClaw 调用失败：{str(exc)[:240]}")
+            detail = str(exc).strip() or exc.__class__.__name__
+            return self._save_failed_draft(date_text, session, f"智能体调用失败：{detail[:240]}")
 
         payload, errors = self._normalize_payload(response, date_text, session)
         if not payload.get("market_open", True):
@@ -84,6 +87,31 @@ class MarketReportService:
         items = [item for item in self._content_service.list_ai_content(module="market", status="published").items if self._is_structured_report(item)]
         closing = [item for item in items if item.payload.get("session") == "收盘"]
         return sorted(closing or items, key=self._sort_key, reverse=True)[:max(1, min(limit, 20))]
+
+    def published_recent_days(self, days: int = 5) -> list[dict[str, Any]]:
+        """Return every published session for the most recent report dates."""
+        items = [
+            item
+            for item in self._content_service.list_ai_content(module="market", status="published").items
+            if self._is_structured_report(item)
+        ]
+        ordered = sorted(items, key=self._sort_key, reverse=True)
+        selected_dates: list[str] = []
+        for item in ordered:
+            report_date = str(item.payload.get("report_date") or item.created_at[:10])
+            if report_date not in selected_dates:
+                selected_dates.append(report_date)
+            if len(selected_dates) >= max(1, min(days, 10)):
+                break
+
+        grouped: list[dict[str, Any]] = []
+        for report_date in selected_dates:
+            day_items = [
+                item for item in ordered
+                if str(item.payload.get("report_date") or item.created_at[:10]) == report_date
+            ]
+            grouped.append({"date": report_date, "items": day_items})
+        return grouped
 
     def _find_report(self, report_date: str, session: str) -> AdminAIContentItem | None:
         items = self._content_service.list_ai_content(module="market").items

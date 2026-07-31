@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>管理员后台 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260623-3" />
+    <link rel="stylesheet" href="./styles.css?v=20260730-market-chart-1" />
   </head>
   <body>
     <header class="topbar">
@@ -40,20 +40,34 @@
       </section>
 
       <section class="admin-shell" aria-label="后台管理控制台">
-        <aside class="admin-sidebar">
-          <a class="active" href="#calendarAdmin">财经日历</a>
-          <a href="#calendarEventAdmin">日历事件</a>
-          <a href="#agentSettings">智能体设置</a>
-          <a href="#agentTaskPrompts">Prompt 路由</a>
-          <a href="#aiContentReview">AI 内容审核</a>
-          <a href="#collectionSettings">采集设置</a>
-          <a href="#schedulerSettings">定时任务</a>
-          <a href="#featureSettings">功能设置</a>
-          <a href="#auditSettings">审核规则</a>
+        <aside class="admin-sidebar" aria-label="后台模块导航">
+          <div class="admin-sidebar-brand">
+            <span>管理工作台</span>
+            <strong id="adminSidebarCurrent">智能体管理</strong>
+          </div>
+          <nav class="admin-side-nav">
+            <p class="admin-nav-group">平台配置</p>
+            <button class="active" type="button" data-admin-view="agent">智能体管理</button>
+            <p class="admin-nav-group">内容运营</p>
+            <button type="button" data-admin-view="calendar">财经日历</button>
+            <button type="button" data-admin-view="market">大盘分析</button>
+            <button type="button" data-admin-view="stock">个股分析</button>
+            <button type="button" data-admin-view="member">会员服务</button>
+            <p class="admin-nav-group">系统</p>
+            <button type="button" data-admin-view="system">审核与功能</button>
+          </nav>
         </aside>
 
         <div class="admin-main">
-          <section id="calendarAdmin" class="admin-panel">
+          <div class="admin-workspace-head">
+            <div>
+              <p id="adminWorkspaceEyebrow" class="section-kicker">Agent Control</p>
+              <h2 id="adminWorkspaceTitle">智能体管理</h2>
+            </div>
+            <p id="adminWorkspaceDescription">统一管理智能体网关、任务 Prompt 和技能路由。</p>
+          </div>
+
+          <section id="calendarAdmin" class="admin-panel" data-admin-section="calendar">
             <div class="section-head">
               <div>
                 <p class="section-kicker">Calendar Review</p>
@@ -110,7 +124,7 @@
             <div id="adminCalendarList" class="admin-news-list" aria-live="polite"></div>
           </section>
 
-          <section id="calendarEventAdmin" class="admin-panel muted-panel">
+          <section id="calendarEventAdmin" class="admin-panel muted-panel" data-admin-section="calendar">
             <div class="section-head">
               <div>
                 <p class="section-kicker">Event Review</p>
@@ -160,7 +174,7 @@
             <div id="adminCalendarEventList" class="admin-news-list" aria-live="polite"></div>
           </section>
 
-          <section id="agentSettings" class="admin-panel muted-panel">
+          <section id="agentSettings" class="admin-panel muted-panel" data-admin-section="agent">
             <div class="section-head">
               <div>
                 <p class="section-kicker">Agent Gateway</p>
@@ -231,7 +245,7 @@
             </div>
           </section>
 
-          <section id="agentTaskPrompts" class="admin-panel muted-panel">
+          <section id="agentTaskPrompts" class="admin-panel muted-panel" data-admin-section="agent">
             <div class="section-head">
               <div>
                 <p class="section-kicker">Prompt Router</p>
@@ -262,7 +276,7 @@
             </div>
           </section>
 
-          <section id="aiContentReview" class="admin-panel">
+          <section id="aiContentReview" class="admin-panel" data-admin-section="market stock">
             <div class="section-head">
               <div>
                 <p class="section-kicker">AI Content Review</p>
@@ -303,7 +317,7 @@
                   <option value="收盘" selected>收盘</option>
                 </select>
               </label>
-              <label>
+              <label data-ai-target-field>
                 测试目标
                 <input id="aiContentTargetRef" type="text" placeholder="非大盘模块可填写 600519 等" />
               </label>
@@ -313,10 +327,13 @@
               <button id="adminAutoReviewAIContent" type="button">自动审核</button>
               <button id="adminPublishAIContent" type="button">批量上架</button>
               <button id="adminUnpublishAIContent" type="button">批量下架</button>
+              <button id="adminDeleteAIContent" class="danger-button" type="button">批量删除</button>
               <button id="adminRefreshAIContent" type="button">刷新</button>
             </div>
             <div class="admin-table-head ai-content-head">
-              <span>选择</span>
+              <label class="admin-check admin-select-all">
+                <input id="adminAIContentSelectAll" type="checkbox" aria-label="全选 AI 内容" />
+              </label>
               <span>AI 输出内容</span>
               <span>模块/状态</span>
               <span>操作</span>
@@ -333,7 +350,44 @@
             </div>
           </section>
 
-          <section id="collectionSettings" class="admin-panel muted-panel">
+          <section id="marketChartSettings" class="admin-panel muted-panel" data-admin-section="market">
+            <div class="section-head">
+              <div>
+                <p class="section-kicker">Market Data</p>
+                <h2>行情图表数据源</h2>
+                <p>前台 K 线仅从此行情服务读取；智能体负责生成分析报告，不作为行情数据源。</p>
+              </div>
+              <span id="marketChartSettingsStatus" class="status-badge">读取中</span>
+            </div>
+            <div class="admin-settings-form">
+              <label>
+                行情供应商
+                <select id="marketChartProvider">
+                  <option value="eastmoney">东方财富公开行情</option>
+                  <option value="tushare">Tushare Pro</option>
+                </select>
+              </label>
+              <label>
+                缓存时长（秒）
+                <input id="marketChartCacheSeconds" type="number" min="30" max="3600" value="300" />
+              </label>
+              <label>
+                分时缓存（秒）
+                <input id="marketChartIntradayCacheSeconds" type="number" min="15" max="600" value="60" />
+              </label>
+              <label>
+                Tushare Pro Token
+                <input id="marketChartTushareToken" type="password" autocomplete="new-password" placeholder="输入后保存；已配置时无需重复填写" />
+              </label>
+            </div>
+            <p id="marketChartProviderHint" class="helper-text"></p>
+            <div class="admin-actions">
+              <button id="adminSaveMarketChartSettings" type="button">保存行情配置</button>
+              <button id="adminReloadMarketChartSettings" type="button">重新读取</button>
+            </div>
+          </section>
+
+          <section id="collectionSettings" class="admin-panel muted-panel" data-admin-section="calendar">
             <div class="section-head">
               <div>
                 <p class="section-kicker">Collection Settings</p>
@@ -411,7 +465,7 @@
             </div>
           </section>
 
-          <section id="schedulerSettings" class="admin-panel muted-panel">
+          <section id="schedulerSettings" class="admin-panel muted-panel" data-admin-section="calendar">
             <div class="section-head">
               <div>
                 <p class="section-kicker">Scheduler</p>
@@ -434,7 +488,7 @@
             </div>
           </section>
 
-          <section id="featureSettings" class="admin-panel muted-panel">
+          <section id="featureSettings" class="admin-panel muted-panel" data-admin-section="member">
             <p class="section-kicker">Feature Settings</p>
             <h2>前台功能设置</h2>
             <div class="admin-setting-grid">
@@ -445,7 +499,7 @@
             </div>
           </section>
 
-          <section id="auditSettings" class="admin-panel muted-panel">
+          <section id="auditSettings" class="admin-panel muted-panel" data-admin-section="system">
             <p class="section-kicker">Auto Review</p>
             <h2>自动审核规则</h2>
             <div class="admin-rule-list">
@@ -464,6 +518,6 @@
       </footer>
     </main>
 
-    <script src="./admin.js?v=20260724-market-1"></script>
+    <script src="./admin.js?v=20260730-market-chart-1"></script>
   </body>
 </html>

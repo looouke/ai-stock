@@ -22,6 +22,15 @@ from datetime import datetime, timezone, timedelta
 PORT = int(os.environ.get("API_BRIDGE_PORT", "8765"))
 TZ = timezone(timedelta(hours=8))
 
+
+def configured_timeout(name, default, minimum=30, maximum=600):
+    """Read a bounded task timeout without letting a malformed env value break a task."""
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(value, maximum))
+
 # ── Helpers ────────────────────────────────────────────────
 
 def now_str():
@@ -326,7 +335,21 @@ def extract_json_object(text):
         try:
             return json.loads(raw[start:end + 1])
         except Exception:
-            return {}
+            pass
+    # A market-closed answer is still useful even when an agent wraps it in
+    # prose or fails to escape quotation marks within closed_reason. Recover
+    # only this conservative state instead of treating it as an agent outage.
+    if re.search(r'"market_open"\s*:\s*false', raw, flags=re.I):
+        fields = {}
+        for key in ("report_date", "session", "closed_reason"):
+            match = re.search(
+                rf'"{key}"\s*:\s*"(.*?)(?="\s*,\s*"[a-z_]+"\s*:|"\s*\}}|$)',
+                raw,
+                flags=re.S | re.I,
+            )
+            if match:
+                fields[key] = safe_text(match.group(1).replace("`", ""), 280)
+        return {"market_open": False, **fields}
     return {}
 
 def request_instructions(req):
@@ -393,8 +416,36 @@ def build_calendar_event_prompt(req, event_date, raw_news):
         + json.dumps(payload, ensure_ascii=False, indent=2)
     )
 
-def run_picoclaw_agent_json(prompt, timeout=90):
-    """Call an optional PicoClaw/LLM command configured in the skill runtime.
+def hermes_skill_names(tools):
+    """Map website aliases to installed Hermes skill identifiers when configured.
+
+    Passing an unknown alias to ``hermes --skills`` can make a one-shot task
+    load unsuccessfully or spend its whole budget resolving skills. Treat the
+    website values as aliases unless explicit pass-through is enabled.
+    """
+    requested = [str(tool).strip() for tool in (tools or []) if str(tool).strip()]
+    raw_mapping = os.environ.get("HERMES_SKILL_MAP", "").strip()
+    if not raw_mapping:
+        passthrough = os.environ.get("HERMES_PASS_THROUGH_SKILLS", "").strip().lower()
+        return requested if passthrough in {"1", "true", "yes"} else []
+    try:
+        mapping = json.loads(raw_mapping)
+    except json.JSONDecodeError:
+        return []
+    resolved = []
+    for tool in requested:
+        value = mapping.get(tool, tool) if isinstance(mapping, dict) else tool
+        values = value if isinstance(value, list) else [value]
+        resolved.extend(str(item).strip() for item in values if str(item).strip())
+    return list(dict.fromkeys(resolved))
+
+
+def run_picoclaw_agent_json(prompt, timeout=90, tools=None):
+    """Call Hermes or a compatible PicoClaw/LLM command and extract strict JSON.
+
+    Hermes mode is preferred when HERMES_AGENT_CMD is configured. It runs:
+    ``hermes --oneshot <prompt> [--skills ...]`` and expects the final response
+    to be a JSON object. Remaining variables retain PicoClaw compatibility.
 
     Configure one of these env vars in the PicoClaw container:
     - PICOCLAW_AGENT_CMD
@@ -403,6 +454,31 @@ def run_picoclaw_agent_json(prompt, timeout=90):
 
     The command receives the full prompt on stdin and should print JSON.
     """
+    if len(prompt) > 16000:
+        prompt = prompt[:16000] + "\n\n[内容过长，已截断，请基于以上证据输出JSON。]"
+    hermes_cmd = os.environ.get("HERMES_AGENT_CMD", "").strip()
+    if hermes_cmd:
+        try:
+            command = shlex.split(hermes_cmd) + ["--oneshot", prompt]
+            skills = hermes_skill_names(tools)
+            if skills:
+                command.extend(["--skills", ",".join(skills)])
+            proc = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return {}, "hermes_timeout"
+        except Exception as exc:
+            return {}, f"hermes_error:{exc}"
+        data = extract_json_object(proc.stdout)
+        if data:
+            return data, "hermes_ok" if proc.returncode == 0 else f"hermes_ok_nonzero:{proc.returncode}"
+        detail = safe_text(proc.stderr or proc.stdout, 300)
+        return {}, f"hermes_invalid_json:{detail}" if proc.returncode == 0 else f"hermes_nonzero:{proc.returncode}:{detail}"
+
     cmd = (
         os.environ.get("PICOCLAW_AGENT_CMD")
         or os.environ.get("PICOCLAW_LLM_CMD")
@@ -411,8 +487,6 @@ def run_picoclaw_agent_json(prompt, timeout=90):
     ).strip()
     if not cmd:
         return {}, "no_agent_command"
-    if len(prompt) > 16000:
-        prompt = prompt[:16000] + "\n\n[内容过长，已截断，请基于以上证据输出JSON。]"
     try:
         proc = subprocess.run(
             cmd,
@@ -632,7 +706,7 @@ def handle_calendar_news_collect(req):
         queries = [query, *queries[:3]]
 
     prompt = build_calendar_collect_prompt(req, date_text, month, queries, max_items)
-    ai_data, ai_status = run_picoclaw_agent_json(prompt, timeout=90)
+    ai_data, ai_status = run_picoclaw_agent_json(prompt, timeout=90, tools=req.get("tools"))
     ai_items = normalize_ai_calendar_items(ai_data, date_text, max_items) if ai_data else []
     if ai_items:
         return {
@@ -791,7 +865,7 @@ def handle_calendar_event_extract(req):
     if not isinstance(raw_news, list):
         raw_news = []
     prompt = build_calendar_event_prompt(req, event_date, raw_news)
-    ai_data, ai_status = run_picoclaw_agent_json(prompt, timeout=90)
+    ai_data, ai_status = run_picoclaw_agent_json(prompt, timeout=90, tools=req.get("tools"))
     ai_events = normalize_ai_calendar_events(ai_data, event_date) if ai_data else []
     if ai_events:
         return {
@@ -985,7 +1059,9 @@ def build_market_report_prompt(req, report_date, session, markets):
 每个市场都必须有 market、index_name、index_value、change、turnover、brief。来源至少两条，且每条均为可直接访问的新闻、公告或数据页面 URL，禁止使用搜索结果页。
 章节应覆盖市场概览、沪市解读、深市解读、创业板解读、板块与资金、影响因素、后续观察、风险提示。
 
-仅输出一个 JSON 对象，不要 Markdown。输出必须符合以下契约：
+效率约束：最多执行 3 次工具调用或检索；优先一次获取指数数据、一次获取市场新闻、一次补充官方或数据来源。若在该限制内不能取得可靠数据，直接输出 market_open=false 和 closed_reason，不要继续循环检索。
+
+仅输出一个可由 json.loads 解析的 JSON 对象，不要 Markdown、代码围栏或任何 JSON 前后的解释文字。JSON 字符串内若需要引号必须写为 \\"，不得出现未转义的双引号。输出必须符合以下契约：
 {json.dumps(schema, ensure_ascii=False)}
 """
 
@@ -997,7 +1073,13 @@ def handle_market_report_generate(req):
     markets = req.get("input", {}).get("markets") or ["沪市", "深市", "创业板"]
     markets = [str(item) for item in markets if str(item).strip()] or ["沪市", "深市", "创业板"]
     prompt = build_market_report_prompt(req, report_date, session, markets)
-    ai_data, agent_status = run_picoclaw_agent_json(prompt, timeout=110)
+    # A full report can involve skill startup plus several evidence lookups.
+    # Keep this configurable because model/provider latency varies widely.
+    ai_data, agent_status = run_picoclaw_agent_json(
+        prompt,
+        timeout=configured_timeout("MARKET_REPORT_TIMEOUT_SECONDS", 240),
+        tools=req.get("tools"),
+    )
     if isinstance(ai_data, dict) and ai_data:
         ai_data.setdefault("report_date", report_date)
         ai_data.setdefault("session", session)

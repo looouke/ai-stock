@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>大盘 AI 分析 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260724-market-2" />
+    <link rel="stylesheet" href="./styles.css?v=20260730-market-chart-2" />
   </head>
   <body>
     <header class="topbar">
@@ -44,7 +44,7 @@
             <span id="marketRisk">风险：--</span>
           </div>
         </div>
-        <div class="kline-panel" aria-label="大盘K线图示意">
+        <div class="kline-panel" aria-label="大盘真实日K线图">
           <div class="market-tabs" role="tablist" aria-label="大盘市场切换">
             <button class="market-tab active" type="button" data-market="sh" role="tab" aria-selected="true">沪市</button>
             <button class="market-tab" type="button" data-market="sz" role="tab" aria-selected="false">深市</button>
@@ -54,51 +54,34 @@
             <div><span id="marketIndexName">上证指数</span><strong id="marketIndexValue">3,052.18</strong></div>
             <div id="marketChangeBox" class="down"><span>日涨跌</span><strong id="marketChangeValue">-0.42%</strong></div>
           </div>
+          <div class="market-chart-controls">
+            <div class="market-chart-mode" role="tablist" aria-label="图表周期">
+              <button class="active" type="button" data-chart-period="intraday" role="tab" aria-selected="true">分时</button>
+              <button type="button" data-chart-period="day" role="tab" aria-selected="false">日K</button>
+            </div>
+            <div class="market-indicator-switch" role="tablist" aria-label="日K副图指标">
+              <button class="active" type="button" data-chart-indicator="macd" role="tab" aria-selected="true">MACD</button>
+              <button type="button" data-chart-indicator="rsi" role="tab" aria-selected="false">RSI</button>
+            </div>
+          </div>
           <div id="klineChart" class="kline-chart">
-            <span class="candle upc" style="--h:62%;--w:82%;--t:20%;"></span>
-            <span class="candle downc" style="--h:74%;--w:46%;--t:14%;"></span>
-            <span class="candle upc" style="--h:54%;--w:66%;--t:30%;"></span>
-            <span class="candle upc" style="--h:68%;--w:44%;--t:18%;"></span>
-            <span class="candle downc" style="--h:78%;--w:58%;--t:12%;"></span>
-            <span class="candle downc" style="--h:64%;--w:38%;--t:24%;"></span>
-            <span class="candle upc" style="--h:50%;--w:72%;--t:34%;"></span>
-            <span class="candle downc" style="--h:70%;--w:48%;--t:18%;"></span>
-            <span class="candle upc" style="--h:58%;--w:60%;--t:27%;"></span>
-            <span class="candle downc" style="--h:82%;--w:50%;--t:10%;"></span>
-            <span class="candle upc" style="--h:66%;--w:56%;--t:22%;"></span>
-            <span class="candle downc" style="--h:72%;--w:42%;--t:17%;"></span>
+            <canvas id="marketKlineCanvas" aria-label="真实市场分时、日K与技术指标图表"></canvas>
+            <div id="marketChartStatus" class="market-chart-status">正在读取真实行情数据。</div>
           </div>
           <div id="marketNote" class="market-note">AI 观察：正在读取报告。</div>
         </div>
-        <div class="market-history" aria-label="近6天大盘收盘分析">
-          <div class="history-head"><span>近 6 天收盘分析</span></div>
-          <div id="marketHistoryList" class="history-list"><span class="muted-text">正在读取已上架收盘分析。</span></div>
+        <div class="market-history" aria-label="近日市场分析">
+          <div class="history-head"><span>近日市场分析</span></div>
+          <div id="marketHistoryList" class="history-list"><span class="muted-text">正在读取已上架市场分析。</span></div>
         </div>
       </section>
 
-      <section class="market-section" aria-label="大盘完整分析报告">
+      <section class="market-section market-report-section" aria-label="大盘完整分析报告">
         <div class="market-copy">
           <p class="section-kicker">AI Report</p>
           <h2 id="marketReportTitle">完整分析报告</h2>
           <div id="marketReportSections" class="report-grid"><p class="muted-text">正在读取报告正文。</p></div>
         </div>
-        <div class="market-copy">
-          <p class="section-kicker">Sources</p>
-          <h2>核验来源</h2>
-          <div id="marketReportSources" class="search-link-grid"><span class="muted-text">暂无来源。</span></div>
-        </div>
-      </section>
-
-      <section class="search-links-section" aria-label="OpenClaw 大盘搜索入口">
-        <div class="section-head">
-          <div>
-            <p class="section-kicker">OpenClaw Search</p>
-            <h2>大盘信息交叉检索</h2>
-            <p>使用 OpenClaw 多引擎搜索技能生成可审计搜索入口，用于核验大盘、政策、资金面和收盘分析线索。</p>
-          </div>
-          <span class="status-badge">搜索入口</span>
-        </div>
-        <div id="marketSearchLinks" class="search-link-grid" aria-live="polite"></div>
       </section>
 
       <footer id="compliance" class="site-footer">
@@ -106,6 +89,6 @@
       </footer>
     </main>
 
-    <script src="./app.js?v=20260724-market-1"></script>
+    <script src="./app.js?v=20260730-market-chart-2"></script>
   </body>
 </html>

@@ -3,6 +3,8 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from app.models.schemas import (
     AdminAgentSettings,
     AdminAgentStatus,
+    AdminMarketChartSettings,
+    AdminMarketSchedulerSettings,
     AdminAgentTaskPromptResponse,
     AdminAIContentCreate,
     AdminAIContentGenerateRequest,
@@ -23,6 +25,7 @@ from app.agents.openclaw_client import OpenClawAgentClient
 from app.routers.calendar import service as calendar_service
 from app.services.admin_content_service import AdminContentService
 from app.services.market_service import MarketReportService
+from app.services.market_chart_service import market_chart_service
 
 router = APIRouter()
 content_service = AdminContentService()
@@ -93,7 +96,10 @@ async def generate_sample_ai_content(
     x_admin_token: str | None = Header(default=None),
 ) -> AdminAIContentItem:
     require_admin(x_admin_token)
-    return await content_service.generate_sample_ai_content(payload)
+    try:
+        return await content_service.generate_sample_ai_content(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/ai-content", response_model=AdminAIContentItem)
@@ -144,6 +150,15 @@ async def unpublish_ai_content(
     return content_service.unpublish_ai_content(payload)
 
 
+@router.post("/ai-content/delete", response_model=AdminCalendarActionResponse)
+async def delete_ai_content(
+    payload: AdminCalendarBulkAction,
+    x_admin_token: str | None = Header(default=None),
+) -> AdminCalendarActionResponse:
+    require_admin(x_admin_token)
+    return content_service.delete_ai_content(payload)
+
+
 @router.post("/ai-content/auto-review", response_model=AdminCalendarActionResponse)
 async def auto_review_ai_content(
     module: str | None = None,
@@ -172,6 +187,17 @@ async def get_market_scheduler_status(
     return market_scheduler.status()
 
 
+@router.put("/market/scheduler/settings")
+async def update_market_scheduler_settings(
+    payload: AdminMarketSchedulerSettings,
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    from app.main import market_scheduler
+
+    return await market_scheduler.set_enabled(payload.enabled)
+
+
 @router.post("/market/scheduler/run")
 async def run_market_scheduler_job(
     session: str = Query("收盘", description="早盘|午间|收盘"),
@@ -181,6 +207,31 @@ async def run_market_scheduler_job(
     from app.main import market_scheduler
 
     return await market_scheduler.run_now(session)
+
+
+@router.get("/market/chart-settings")
+async def get_market_chart_settings(
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    return market_chart_service.get_settings()
+
+
+@router.put("/market/chart-settings")
+async def update_market_chart_settings(
+    payload: AdminMarketChartSettings,
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    try:
+        return market_chart_service.update_settings(
+            payload.provider,
+            payload.cache_seconds,
+            payload.intraday_cache_seconds,
+            payload.tushare_token,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/calendar/collect", response_model=AdminCalendarNewsResponse)
