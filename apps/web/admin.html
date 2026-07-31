@@ -305,11 +305,11 @@
                   <option value="offline">已下架</option>
                 </select>
               </label>
-              <label>
+              <label data-ai-market-field>
                 大盘报告日期
                 <input id="marketReportDate" type="date" />
               </label>
-              <label>
+              <label data-ai-market-field>
                 大盘报告时段
                 <select id="marketReportSession">
                   <option value="早盘">早盘</option>
@@ -318,12 +318,12 @@
                 </select>
               </label>
               <label data-ai-target-field>
-                测试目标
-                <input id="aiContentTargetRef" type="text" placeholder="非大盘模块可填写 600519 等" />
+                股票代码或名称
+                <input id="aiContentTargetRef" type="text" placeholder="例如：600519、贵州茅台" />
               </label>
             </div>
             <div class="admin-actions">
-              <button id="adminGenerateAIContent" type="button">生成大盘报告 / 测试草稿</button>
+              <button id="adminGenerateAIContent" type="button">生成大盘报告</button>
               <button id="adminAutoReviewAIContent" type="button">自动审核</button>
               <button id="adminPublishAIContent" type="button">批量上架</button>
               <button id="adminUnpublishAIContent" type="button">批量下架</button>

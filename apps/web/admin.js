@@ -805,7 +805,19 @@
   function updateAIContentTargetField() {
     const field = document.querySelector("[data-ai-target-field]");
     const module = $("#aiContentModuleFilter")?.value;
-    if (field) field.hidden = module === "market";
+    const marketFields = document.querySelectorAll("[data-ai-market-field]");
+    const button = $("#adminGenerateAIContent");
+    if (field) field.hidden = module !== "stock";
+    marketFields.forEach((marketField) => {
+      marketField.hidden = module !== "market";
+    });
+    if (button) {
+      button.textContent = module === "market"
+        ? "生成大盘报告"
+        : module === "stock"
+          ? "生成个股分析草稿"
+          : "生成 AI 草稿";
+    }
   }
 
   function updateAIContentSelectAllState() {
@@ -890,6 +902,10 @@
     const module = $("#aiContentModuleFilter")?.value || "market";
     const target = $("#aiContentTargetRef")?.value.trim() || "";
     const button = $("#adminGenerateAIContent");
+    if (module === "stock" && !target) {
+      setAIContentStatus("请先输入股票代码或名称");
+      return;
+    }
     if (button) button.disabled = true;
     setAIContentStatus(module === "market" ? "大盘报告生成中，智能体检索可能需要数分钟" : "生成中");
     try {
