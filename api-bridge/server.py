@@ -1158,7 +1158,9 @@ def handle_stock_report_generate(req):
 
 优先使用交易所公告、巨潮资讯、公司正式披露、财报和可信财经媒体；社区舆情只能低权重补充。不得编造股价、财务数据、公告、来源或发布时间。最多进行 4 次工具调用。至少给出两条可直接访问的来源 URL，禁止使用搜索结果页。
 
-输出必须包含公司动态与公告、新闻与产业线索、财务或经营观察、风险因素等章节。不得给出确定性收益承诺或直接买卖指令。仅输出可由 json.loads 解析的 JSON 对象，不要 Markdown、代码围栏或额外解释。输出契约：
+输出必须包含公司动态与公告、新闻与产业线索、财务或经营观察、风险因素等章节。不得给出确定性收益承诺或直接买卖指令。
+
+为保证接口稳定：summary 不超过 360 个汉字；sections 最多 5 项且每项 body 不超过 420 个汉字；sources 返回 2 至 5 项；risk_factors 最多 5 项；整个响应不超过 6000 个字符。仅输出可由 json.loads 解析的 JSON 对象，不要 Markdown、代码围栏或额外解释。输出契约：
 {json.dumps(schema, ensure_ascii=False)}"""
     ai_data, agent_status = run_picoclaw_agent_json(
         prompt,

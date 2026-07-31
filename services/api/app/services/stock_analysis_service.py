@@ -113,7 +113,10 @@ class StockAnalysisService:
                 "SELECT * FROM stock_bases WHERE cache_key = ? AND created_ts >= ? ORDER BY created_ts DESC LIMIT 1",
                 (cache_key, now.timestamp() - self.CACHE_SECONDS),
             ).fetchone()
-            if not base:
+            # A rejected or failed cached base has no reusable private report.
+            # Create a fresh run so a corrected agent or transient outage does
+            # not leave later users permanently attached to the old failure.
+            if not base or base["status"] in {"failed", "needs_review"}:
                 base_id = str(uuid4())
                 self._conn.execute(
                     "INSERT INTO stock_bases VALUES (?, ?, ?, ?, ?, 'queued', NULL, NULL, NULL, 0, ?, ?)",
@@ -170,18 +173,19 @@ class StockAnalysisService:
                 self._conn.execute("UPDATE stock_jobs SET status = 'needs_review', error = ?, updated_at = ? WHERE base_id = ?", (str(exc)[:300], self._now().isoformat(), base_id))
                 self._conn.commit()
         except Exception as exc:
+            error_message = str(exc).strip() or exc.__class__.__name__
             with self._lock:
                 current = self._conn.execute("SELECT retry_count FROM stock_bases WHERE id = ?", (base_id,)).fetchone()
                 retries = int(current["retry_count"]) if current else 1
                 if retries < 1:
-                    self._conn.execute("UPDATE stock_bases SET status = 'queued', retry_count = retry_count + 1, error = ?, updated_at = ? WHERE id = ?", (str(exc)[:300], self._now().isoformat(), base_id))
-                    self._conn.execute("UPDATE stock_jobs SET status = 'queued', retry_count = retry_count + 1, error = ?, updated_at = ? WHERE base_id = ?", (str(exc)[:300], self._now().isoformat(), base_id))
+                    self._conn.execute("UPDATE stock_bases SET status = 'queued', retry_count = retry_count + 1, error = ?, updated_at = ? WHERE id = ?", (error_message[:300], self._now().isoformat(), base_id))
+                    self._conn.execute("UPDATE stock_jobs SET status = 'queued', retry_count = retry_count + 1, error = ?, updated_at = ? WHERE base_id = ?", (error_message[:300], self._now().isoformat(), base_id))
                     self._conn.commit()
                     self._queue.put_nowait(base_id)
                     return
-                self._conn.execute("UPDATE stock_bases SET status = 'failed', error = ?, updated_at = ? WHERE id = ?", (str(exc)[:300], self._now().isoformat(), base_id))
+                self._conn.execute("UPDATE stock_bases SET status = 'failed', error = ?, updated_at = ? WHERE id = ?", (error_message[:300], self._now().isoformat(), base_id))
                 users = self._conn.execute("SELECT DISTINCT user_id FROM stock_jobs WHERE base_id = ?", (base_id,)).fetchall()
-                self._conn.execute("UPDATE stock_jobs SET status = 'failed', error = ?, updated_at = ? WHERE base_id = ?", (str(exc)[:300], self._now().isoformat(), base_id))
+                self._conn.execute("UPDATE stock_jobs SET status = 'failed', error = ?, updated_at = ? WHERE base_id = ?", (error_message[:300], self._now().isoformat(), base_id))
                 self._conn.commit()
             for item in users:
                 account_service.refund_quota(item["user_id"])
@@ -191,7 +195,10 @@ class StockAnalysisService:
         prompt_config = self._content_service.get_agent_task_prompt("stock")
         if not cfg.enabled or not cfg.endpoint:
             raise RuntimeError("智能体接口未配置")
-        client = OpenClawAgentClient(cfg.endpoint, api_key=cfg.api_key or None, timeout_seconds=cfg.timeout_seconds)
+        # Stock research commonly requires several data and news lookups.
+        # Keep its queue responsive, but do not apply the shorter global
+        # health-check timeout to a legitimate long-running analysis.
+        client = OpenClawAgentClient(cfg.endpoint, api_key=cfg.api_key or None, timeout_seconds=max(float(cfg.timeout_seconds), 210))
         data = await client.run_task(
             prompt_config.task_name if prompt_config else cfg.stock_analysis_task,
             input_payload={"request_id": base["id"], "stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"], "requested_at": self._now().isoformat()},
