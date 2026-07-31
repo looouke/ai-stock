@@ -1,5 +1,6 @@
 services/api/.env
 services/api/data/market_chart_secrets.json
+services/api/data/app.sqlite3
 
 # Python
 __pycache__/

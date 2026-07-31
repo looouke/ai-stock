@@ -2,6 +2,8 @@
   const CALENDAR_API_BASE = "http://127.0.0.1:8100/api/calendar";
   const SEARCH_API_BASE = "http://127.0.0.1:8100/api/search";
   const MARKET_API_BASE = "http://127.0.0.1:8100/api/market";
+  const AUTH_API_BASE = "http://127.0.0.1:8100/api/auth";
+  const STOCK_ANALYSIS_API_BASE = "http://127.0.0.1:8100/api/stock-analysis";
 
   const eventCache = new Map();
   const summaryCache = new Map();
@@ -57,7 +59,7 @@
   }
 
   async function fetchJson(url) {
-    const response = await fetch(url, { cache: "no-store" });
+    const response = await fetch(url, { cache: "no-store", credentials: "include" });
     if (!response.ok) throw new Error(`Request failed: ${response.status}`);
     return response.json();
   }
@@ -272,6 +274,133 @@
       const code = document.getElementById("heroStockCode")?.value.trim() || "";
       const target = code ? `./stock.html?stock=${encodeURIComponent(code)}` : "./stock.html";
       window.location.href = target;
+    });
+  }
+
+  async function authRequest(path, options = {}) {
+    const response = await fetch(`${AUTH_API_BASE}${path}`, {
+      ...options,
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "请求失败");
+    return data;
+  }
+
+  function setAuthMessage(id, text, kind = "") {
+    const node = document.getElementById(id);
+    if (!node) return;
+    node.textContent = text;
+    node.className = `auth-message ${kind}`.trim();
+  }
+
+  function initAuthPages() {
+    const registerForm = document.getElementById("registerForm");
+    const loginForm = document.getElementById("loginForm");
+    const next = new URLSearchParams(window.location.search).get("next") || "./stock.html";
+    registerForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const email = document.getElementById("registerEmail")?.value.trim() || "";
+      const password = document.getElementById("registerPassword")?.value || "";
+      const confirm = document.getElementById("registerConfirm")?.value || "";
+      if (password !== confirm) return setAuthMessage("registerMessage", "两次密码输入不一致", "error");
+      try {
+        await authRequest("/register", { method: "POST", body: JSON.stringify({ email, password }) });
+        window.location.href = next;
+      } catch (error) { setAuthMessage("registerMessage", error.message, "error"); }
+    });
+    loginForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const email = document.getElementById("loginEmail")?.value.trim() || "";
+      const password = document.getElementById("loginPassword")?.value || "";
+      try {
+        await authRequest("/login", { method: "POST", body: JSON.stringify({ email, password }) });
+        window.location.href = next;
+      } catch (error) { setAuthMessage("loginMessage", error.message, "error"); }
+    });
+  }
+
+  function renderStockReport(report) {
+    const stock = report.stock || {};
+    document.getElementById("reportTitle")?.replaceChildren(document.createTextNode(report.title || `${stock.stock_name || stock.stock_code || "个股"} 分析报告`));
+    const meta = document.getElementById("reportMeta");
+    if (meta) meta.textContent = `生成于 ${report.generated_at || "--"}，基于公开信息与可核验来源整理。`;
+    const summary = document.getElementById("summaryText");
+    if (summary) summary.textContent = report.summary || "暂无摘要。";
+    const status = document.getElementById("statusBadge");
+    if (status) status.textContent = "已生成";
+    const cards = document.querySelector("#report .report-grid");
+    if (cards) cards.innerHTML = (report.sections || []).map((section) => `<article class="report-card"><h3>${escapeHtml(section.title)}</h3><p>${escapeHtml(section.body)}</p></article>`).join("");
+    const personalized = document.getElementById("personalizedText");
+    if (personalized) personalized.textContent = report.personalized_analysis || "请结合自身风险承受能力独立判断。";
+    const sourceCount = document.getElementById("sourceCount");
+    if (sourceCount) sourceCount.textContent = String((report.sources || []).length);
+  }
+
+  function updateStockQuota(quota) {
+    if (!quota) return;
+    const free = document.getElementById("freeQuota");
+    const paid = document.getElementById("paidQuota");
+    const value = String(quota.remaining_today ?? 0);
+    if (quota.is_paid_user) { if (paid) paid.textContent = value; } else if (free) free.textContent = value;
+  }
+
+  async function loadStockHistory() {
+    const list = document.getElementById("stockHistoryList");
+    const badge = document.getElementById("stockHistoryStatus");
+    if (!list) return;
+    try {
+      const data = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/history`);
+      updateStockQuota(data.quota);
+      list.innerHTML = (data.items || []).map((item) => `<div class="market-history-day"><time>${escapeHtml(item.stock_name || item.stock_code)}</time><div class="market-history-sessions"><span>${escapeHtml(item.status)}</span>${item.report_id ? `<button class="market-report-link" type="button" data-stock-report="${escapeHtml(item.report_id)}">查看报告</button>` : `<span>${escapeHtml(item.error || "处理中")}</span>`}</div></div>`).join("") || '<span class="muted-text">暂无个股报告。</span>';
+      badge.textContent = "已加载";
+      list.querySelectorAll("[data-stock-report]").forEach((button) => button.addEventListener("click", async () => {
+        const report = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(button.dataset.stockReport)}`);
+        renderStockReport(report);
+        document.getElementById("report")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }));
+    } catch (error) { badge.textContent = "读取失败"; }
+  }
+
+  async function initStockAnalysis() {
+    const form = document.getElementById("queryForm");
+    if (!form) return;
+    try {
+      const me = await authRequest("/me");
+      updateStockQuota(me.quota);
+    } catch (error) {
+      window.location.href = `./login.html?next=${encodeURIComponent(`${window.location.pathname.split("/").pop() || "stock.html"}${window.location.search}`)}`;
+      return;
+    }
+    const requested = new URLSearchParams(window.location.search).get("stock");
+    if (requested) document.getElementById("stockCode").value = requested;
+    await loadStockHistory();
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const stock = document.getElementById("stockCode")?.value.trim() || "";
+      const status = document.getElementById("statusBadge");
+      const submit = form.querySelector("button[type=submit]");
+      if (!stock) return;
+      submit.disabled = true;
+      if (status) status.textContent = "排队中";
+      try {
+        const response = await fetch(`${STOCK_ANALYSIS_API_BASE}/jobs`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stock, position_percent: Number(document.getElementById("positionSize")?.value || 0), profit_loss_percent: Number(document.getElementById("profitLoss")?.value || 0) }) });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "创建任务失败");
+        updateStockQuota(data.quota);
+        const jobId = data.job.job_id;
+        for (let count = 0; count < 90; count += 1) {
+          const state = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/jobs/${encodeURIComponent(jobId)}`);
+          updateStockQuota(state.quota);
+          if (status) status.textContent = { queued: "排队中", running: "分析中", completed: "已生成", needs_review: "需复核", failed: "生成失败" }[state.job.status] || state.job.status;
+          if (state.job.status === "completed" && state.job.report_id) { renderStockReport(await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(state.job.report_id)}`)); break; }
+          if (["needs_review", "failed"].includes(state.job.status)) break;
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        await loadStockHistory();
+      } catch (error) { if (status) status.textContent = error.message || "生成失败"; }
+      finally { submit.disabled = false; }
     });
   }
 
@@ -822,6 +951,8 @@
     initCalendarPage();
     initHomeCalendar();
     initStockEntry();
+    initAuthPages();
+    initStockAnalysis();
     initMarketDigest();
     initMarketPage();
     initMarketChart();

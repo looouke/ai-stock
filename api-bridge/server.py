@@ -1121,27 +1121,41 @@ def handle_stock_brief_generate(req):
 
 
 def handle_stock_report_generate(req):
-    """Detailed stock analysis report."""
+    """Generate a strict private stock report through the configured agent."""
     stock_code = input_value(req, "stock_code", input_value(req, "stock", ""))
     stock_name = input_value(req, "stock_name", stock_code or "个股")
-    queries = [
-        f"{stock_code} {stock_name} 最新公告 业绩 分红 回购",
-        f"{stock_code} {stock_name} 新闻 订单 产业 动向",
-        f"{stock_code} {stock_name} 股吧 雪球 舆情 情绪",
-    ]
-    items, collected_sections = collect_items_for_queries(queries, max_per_query=4)
-    sections = [
-        {"title": "公司动态与公告", "body": "；".join([item["summary"] for item in items if item["category"] == "company"][:3])[:520] or "未检索到足够公告线索。"},
-        {"title": "新闻与产业线索", "body": "；".join([item["summary"] for item in items if item["category"] in {"market", "global"}][:3])[:520] or "未检索到足够新闻线索。"},
-        {"title": "舆情与风险", "body": "社区讨论和新闻舆情需要降权处理，应以公告、财报和行情数据交叉验证。"},
-    ]
-    return standard_response(
-        title=f"{stock_name}（{stock_code}）个股AI分析报告",
-        summary=f"已整理 {len(items)} 条公开线索，报告进入后台审核后再展示。",
-        sections=sections,
-        sources=items[:12],
-        extra={"stock_code": stock_code, "stock_name": stock_name, "raw_sections": collected_sections},
+    instructions = req.get("instructions") or []
+    instructions = "\n".join(str(item) for item in instructions if str(item).strip()) if isinstance(instructions, list) else str(instructions)
+    tools = ", ".join(str(item) for item in (req.get("tools") or []) if str(item).strip()) or "由智能体自行选择合适技能"
+    schema = req.get("output_schema") or {}
+    prompt = f"""你是 A 股个股研究智能体。分析股票 {stock_name}（{stock_code}）。
+
+管理员任务提示词：
+{instructions}
+
+允许调用的技能：{tools}
+
+优先使用交易所公告、巨潮资讯、公司正式披露、财报和可信财经媒体；社区舆情只能低权重补充。不得编造股价、财务数据、公告、来源或发布时间。最多进行 4 次工具调用。至少给出两条可直接访问的来源 URL，禁止使用搜索结果页。
+
+输出必须包含公司动态与公告、新闻与产业线索、财务或经营观察、风险因素等章节。不得给出确定性收益承诺或直接买卖指令。仅输出可由 json.loads 解析的 JSON 对象，不要 Markdown、代码围栏或额外解释。输出契约：
+{json.dumps(schema, ensure_ascii=False)}"""
+    ai_data, agent_status = run_picoclaw_agent_json(
+        prompt,
+        timeout=configured_timeout("STOCK_REPORT_TIMEOUT_SECONDS", 180),
+        tools=req.get("tools"),
     )
+    if isinstance(ai_data, dict) and ai_data:
+        ai_data.setdefault("title", f"{stock_name}（{stock_code}）个股 AI 分析报告")
+        ai_data.setdefault("generated_at", now_str())
+        ai_data.setdefault("analysis_mode", "agent_prompt")
+        ai_data.setdefault("agent_status", agent_status)
+        ai_data.setdefault("compliance_note", "仅供参考，不构成投资建议。")
+        return ai_data
+    return {
+        "status": "unavailable", "title": f"{stock_name} 个股分析暂不可用", "summary": "智能体未返回可核验的结构化报告。",
+        "sections": [], "sources": [], "risk_factors": [], "generated_at": now_str(),
+        "agent_status": agent_status, "compliance_note": "仅供参考，不构成投资建议。",
+    }
 
 
 def handle_question_answer_generate(req):

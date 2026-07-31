@@ -26,6 +26,7 @@ from app.routers.calendar import service as calendar_service
 from app.services.admin_content_service import AdminContentService
 from app.services.market_service import MarketReportService
 from app.services.market_chart_service import market_chart_service
+from app.services import stock_analysis_service as stock_service_module
 
 router = APIRouter()
 content_service = AdminContentService()
@@ -232,6 +233,56 @@ async def update_market_chart_settings(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/stock-jobs")
+async def list_stock_jobs(
+    status: str | None = None,
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    service = stock_service_module.stock_analysis_service
+    if not service:
+        raise HTTPException(status_code=503, detail="个股分析服务未启动")
+    items = service.admin_jobs(status)
+    return {"count": len(items), "items": items}
+
+
+@router.get("/stock-jobs/{job_id}")
+async def get_stock_job_detail(job_id: str, x_admin_token: str | None = Header(default=None)) -> dict[str, object]:
+    require_admin(x_admin_token)
+    service = stock_service_module.stock_analysis_service
+    if not service:
+        raise HTTPException(status_code=503, detail="个股分析服务未启动")
+    try:
+        return service.admin_job_detail(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="任务不存在") from exc
+
+
+@router.post("/stock-jobs/{job_id}/retry")
+async def retry_stock_job(job_id: str, x_admin_token: str | None = Header(default=None)) -> dict[str, object]:
+    require_admin(x_admin_token)
+    service = stock_service_module.stock_analysis_service
+    if not service:
+        raise HTTPException(status_code=503, detail="个股分析服务未启动")
+    try:
+        return service.admin_retry(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="任务不存在") from exc
+
+
+@router.delete("/stock-jobs/{job_id}")
+async def delete_stock_job(job_id: str, x_admin_token: str | None = Header(default=None)) -> dict[str, object]:
+    require_admin(x_admin_token)
+    service = stock_service_module.stock_analysis_service
+    if not service:
+        raise HTTPException(status_code=503, detail="个股分析服务未启动")
+    try:
+        service.admin_delete(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="任务不存在") from exc
+    return {"status": "ok", "job_id": job_id}
 
 
 @router.post("/calendar/collect", response_model=AdminCalendarNewsResponse)

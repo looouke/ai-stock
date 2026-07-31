@@ -272,7 +272,7 @@ curl -X POST http://127.0.0.1:8765/task \
 | `market_brief_generate` | 首页大盘缩略卡片 | server.py (内联) |
 | `market_report_generate` | A 股三大指数结构化分析报告，消费网站 Prompt/技能路由，返回草稿和来源 | server.py (内联) |
 | `stock_brief_generate` | 个股缩略简报 | server.py (内联) |
-| `stock_report_generate` / `stock_analysis_report` | 个股详情页分析报告 | server.py (内联) |
+| `stock_report_generate` / `stock_analysis_report` | 个股详情页分析报告，消费网站 Prompt/技能路由并返回严格 JSON | server.py (内联) |
 | `question_answer_generate` / `financial_question_answer` | 会员财经问答草稿 | server.py (内联) |
 | `stock_screening_generate` / `stock_screening` | 会员量化选股草稿 | server.py (内联) |
 | `sentiment_collect` | 股吧/雪球/新闻舆情线索采集 | server.py (内联) |

@@ -58,6 +58,7 @@
       if (moduleFilter) moduleFilter.value = activeAdminView;
       updateAIContentTargetField();
       loadAIContent();
+      if (activeAdminView === "stock") loadStockJobs();
       if (activeAdminView === "market") {
         loadMarketSchedulerStatus();
         loadMarketChartSettings();
@@ -953,6 +954,34 @@
     }
   }
 
+  async function loadStockJobs() {
+    const list = $("#adminStockJobsList");
+    const badge = $("#adminStockJobsStatus");
+    if (!list) return;
+    try {
+      const data = await request("/stock-jobs");
+      list.innerHTML = (data.items || []).map((item) => `
+        <article class="admin-news-row">
+          <div><strong>${escapeHtml(item.stock_name || item.stock_code)}</strong><p>${escapeHtml(item.user || "-")}｜${escapeHtml(item.created_at || "-")}</p></div>
+          <div class="admin-news-meta"><span class="admin-status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span><span>${escapeHtml(item.error || "正常")}</span></div>
+          <div class="admin-row-actions"><button type="button" data-stock-job-detail="${escapeHtml(item.job_id)}">查看</button><button type="button" data-stock-job-retry="${escapeHtml(item.job_id)}">重试</button><button class="danger-button" type="button" data-stock-job-delete="${escapeHtml(item.job_id)}">删除</button></div>
+        </article>`).join("") || '<p class="muted-text">暂无用户个股请求。</p>';
+      if (badge) badge.textContent = `共 ${data.count || 0} 条`;
+      list.querySelectorAll("[data-stock-job-detail]").forEach((button) => button.addEventListener("click", async () => {
+        const detail = await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobDetail)}`);
+        setAIContentStatus(detail.payload?.summary || detail.error || "暂无报告内容");
+      }));
+      list.querySelectorAll("[data-stock-job-retry]").forEach((button) => button.addEventListener("click", async () => {
+        await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobRetry)}/retry`, { method: "POST" });
+        await loadStockJobs();
+      }));
+      list.querySelectorAll("[data-stock-job-delete]").forEach((button) => button.addEventListener("click", async () => {
+        await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobDelete)}`, { method: "DELETE" });
+        await loadStockJobs();
+      }));
+    } catch (error) { if (badge) badge.textContent = "读取失败"; }
+  }
+
   function ensureMarketSchedulerToggle() {
     if ($("#marketSchedulerEnabled")) return;
     const actions = $("#adminReloadMarketScheduler")?.parentElement;
@@ -1261,6 +1290,7 @@
       if (target instanceof HTMLInputElement) setAIContentSelection(target.checked);
     });
     $("#adminReloadMarketScheduler")?.addEventListener("click", loadMarketSchedulerStatus);
+    $("#adminRefreshStockJobs")?.addEventListener("click", loadStockJobs);
     $("#adminSaveMarketChartSettings")?.addEventListener("click", saveMarketChartSettings);
     $("#adminReloadMarketChartSettings")?.addEventListener("click", loadMarketChartSettings);
     $("#marketSchedulerEnabled")?.addEventListener("change", (event) => {

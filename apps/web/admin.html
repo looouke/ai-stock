@@ -387,6 +387,15 @@
             </div>
           </section>
 
+          <section class="admin-panel muted-panel" data-admin-section="stock">
+            <div class="section-head">
+              <div><p class="section-kicker">Private Requests</p><h2>用户请求与异常审核</h2><p>正常个股报告只对请求用户可见；仅需复核或失败的任务在此处理。</p></div>
+              <span id="adminStockJobsStatus" class="status-badge">读取中</span>
+            </div>
+            <div class="admin-actions"><button id="adminRefreshStockJobs" type="button">刷新用户请求</button></div>
+            <div id="adminStockJobsList" class="admin-news-list" aria-live="polite"></div>
+          </section>
+
           <section id="collectionSettings" class="admin-panel muted-panel" data-admin-section="calendar">
             <div class="section-head">
               <div>
