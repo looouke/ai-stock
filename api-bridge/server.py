@@ -424,10 +424,31 @@ def hermes_skill_names(tools):
     website values as aliases unless explicit pass-through is enabled.
     """
     requested = [str(tool).strip() for tool in (tools or []) if str(tool).strip()]
+    # Website task settings historically used generic aliases. Resolve the
+    # supported aliases locally and ignore unknown values by default, so an
+    # old admin setting cannot make a Hermes invocation fail before analysis.
+    builtin_mapping = {
+        "market-data": ["a-stock-data", "akshare-stock"],
+        "announcement-search": ["baidu-finance-search", "baidu-search"],
+        "news-search": ["baidu-finance-search", "tavily-search", "news-summary"],
+        "sentiment-search": ["news-summary"],
+        "aistockresearcher": ["a-stock-analysis"],
+    }
+    known_skill_ids = {
+        "a-stock-analysis", "a-stock-data", "akshare-stock", "baidu-finance-search",
+        "baidu-search", "tavily-search", "news-summary", "tencent-news", "xueqiu",
+        "tushare-pro", "ths-advanced-analysis", "hithink-market-query",
+    }
     raw_mapping = os.environ.get("HERMES_SKILL_MAP", "").strip()
     if not raw_mapping:
         passthrough = os.environ.get("HERMES_PASS_THROUGH_SKILLS", "").strip().lower()
-        return requested if passthrough in {"1", "true", "yes"} else []
+        resolved = []
+        for tool in requested:
+            if tool in builtin_mapping:
+                resolved.extend(builtin_mapping[tool])
+            elif tool in known_skill_ids or passthrough in {"1", "true", "yes"}:
+                resolved.append(tool)
+        return list(dict.fromkeys(resolved))
     try:
         mapping = json.loads(raw_mapping)
     except json.JSONDecodeError:

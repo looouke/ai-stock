@@ -126,9 +126,10 @@ class StockAnalysisService:
                 should_queue = False
             job_id = str(uuid4())
             status = "completed" if base_status == "completed" else ("needs_review" if base_status == "needs_review" else "queued")
+            inherited_error = base["error"] if status == "needs_review" else None
             self._conn.execute(
-                "INSERT INTO stock_jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, ?, ?)",
-                (job_id, user["id"], base_id, stock_code, stock_name, market, position_percent, profit_loss_percent, status, now.isoformat(), now.isoformat()),
+                "INSERT INTO stock_jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, ?, ?)",
+                (job_id, user["id"], base_id, stock_code, stock_name, market, position_percent, profit_loss_percent, status, inherited_error, now.isoformat(), now.isoformat()),
             )
             self._conn.commit()
         if status == "completed":
@@ -208,8 +209,12 @@ class StockAnalysisService:
             if not url.startswith(("http://", "https://")):
                 continue
             sources.append({**item, "url": url, "title": str(item.get("title") or item.get("name") or "公开信息")[:180], "source_name": str(item.get("source_name") or item.get("source") or "公开来源")[:80]})
-        if len(sources) < 2 or not sections or len(str(raw.get("summary") or "").strip()) < 20:
-            raise ValueError("智能体返回的可核验来源或报告结构不足")
+        if len(sources) < 2:
+            raise ValueError(f"智能体仅返回 {len(sources)} 条可核验来源，至少需要 2 条。")
+        if not sections:
+            raise ValueError("智能体未返回有效的报告章节。")
+        if len(str(raw.get("summary") or "").strip()) < 20:
+            raise ValueError("智能体未返回足够长度的报告摘要。")
         return {"stock": {"stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"]}, "title": str(raw.get("title") or f"{base['stock_name']} 个股 AI 分析报告")[:160], "summary": str(raw.get("summary") or "")[:1200], "sections": sections, "risk_factors": [str(item)[:240] for item in raw.get("risk_factors", []) if str(item).strip()][:8], "sources": sources[:12], "generated_at": str(raw.get("generated_at") or self._now().isoformat()), "compliance_note": str(raw.get("compliance_note") or DISCLAIMER)}
 
     def _create_private_report(self, job_id: str) -> None:

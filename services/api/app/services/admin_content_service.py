@@ -386,7 +386,7 @@ class AdminContentService:
                 module="stock",
                 label="个股分析",
                 task_name="stock_analysis_report",
-                tools=["market-data", "announcement-search", "baidu-search", "duckduckgo-search", "sentiment-search"],
+                tools=["a-stock-analysis", "a-stock-data", "akshare-stock", "baidu-finance-search", "baidu-search", "tavily-search", "news-summary"],
                 output_usage="用于个股页 AI report，后台审核后展示。",
                 prompt=(
                     "分析用户输入的股票代码或名称。优先引用公告、财报、交易所披露、公司新闻和产业动态，"

@@ -365,6 +365,13 @@
     else if (["needs_review", "failed"].includes(job?.status)) meta.textContent = `本次报告未向你展示：${job.error || "智能体返回的数据未通过完整性校验。"}`;
   }
 
+  function stockJobDetail(item) {
+    if (item?.error) return item.error;
+    if (item?.status === "needs_review") return "智能体内容正在等待管理员核验。";
+    if (item?.status === "failed") return "任务执行失败，可稍后重新提交。";
+    return "处理中";
+  }
+
   async function loadStockHistory() {
     const list = document.getElementById("stockHistoryList");
     const badge = document.getElementById("stockHistoryStatus");
@@ -372,7 +379,7 @@
     try {
       const data = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/history`);
       updateStockQuota(data.quota);
-      list.innerHTML = (data.items || []).map((item) => `<div class="market-history-day"><time>${escapeHtml(item.stock_name || item.stock_code)}</time><div class="market-history-sessions"><span>${escapeHtml(stockJobStatusText[item.status] || item.status)}</span>${item.report_id ? `<button class="market-report-link" type="button" data-stock-report="${escapeHtml(item.report_id)}">查看报告</button>` : `<span>${escapeHtml(item.error || "处理中")}</span>`}</div></div>`).join("") || '<span class="muted-text">暂无个股报告。</span>';
+      list.innerHTML = (data.items || []).map((item) => `<div class="market-history-day"><time>${escapeHtml(item.stock_name || item.stock_code)}</time><div class="market-history-sessions"><span>${escapeHtml(stockJobStatusText[item.status] || item.status)}</span>${item.report_id ? `<button class="market-report-link" type="button" data-stock-report="${escapeHtml(item.report_id)}">查看报告</button>` : `<span>${escapeHtml(stockJobDetail(item))}</span>`}</div></div>`).join("") || '<span class="muted-text">暂无个股报告。</span>';
       badge.textContent = "已加载";
       list.querySelectorAll("[data-stock-report]").forEach((button) => button.addEventListener("click", async () => {
         const report = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(button.dataset.stockReport)}`);
