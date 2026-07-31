@@ -357,8 +357,13 @@
   function setStockJobState(job) {
     const status = document.getElementById("statusBadge");
     const meta = document.getElementById("reportMeta");
+    const title = document.getElementById("reportTitle");
     const label = stockJobStatusText[job?.status] || job?.status || "等待查询";
     if (status) status.textContent = label;
+    if (title && job?.status === "queued") title.textContent = `${job.stock_name || job.stock_code || "个股"} 分析任务已创建`;
+    if (title && job?.status === "running") title.textContent = `${job.stock_name || job.stock_code || "个股"} 正在分析`;
+    if (title && job?.status === "needs_review") title.textContent = `${job.stock_name || job.stock_code || "个股"} 报告需复核`;
+    if (title && job?.status === "failed") title.textContent = `${job.stock_name || job.stock_code || "个股"} 报告生成失败`;
     if (!meta) return;
     if (job?.status === "queued") meta.textContent = "任务已创建，正在等待分析资源。";
     else if (job?.status === "running") meta.textContent = "智能体正在整理公开行情、公告和新闻来源，请保持当前页面。";
