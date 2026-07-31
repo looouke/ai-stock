@@ -272,6 +272,20 @@ async def retry_stock_job(job_id: str, x_admin_token: str | None = Header(defaul
         raise HTTPException(status_code=404, detail="任务不存在") from exc
 
 
+@router.put("/stock-jobs/{job_id}")
+async def update_stock_job(job_id: str, payload: dict[str, object], x_admin_token: str | None = Header(default=None)) -> dict[str, object]:
+    require_admin(x_admin_token)
+    service = stock_service_module.stock_analysis_service
+    if not service:
+        raise HTTPException(status_code=503, detail="个股分析服务未启动")
+    try:
+        return service.admin_update_payload(job_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="任务不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.delete("/stock-jobs/{job_id}")
 async def delete_stock_job(job_id: str, x_admin_token: str | None = Header(default=None)) -> dict[str, object]:
     require_admin(x_admin_token)

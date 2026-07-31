@@ -292,5 +292,29 @@ class StockAnalysisService:
             self._conn.execute("DELETE FROM stock_jobs WHERE id = ?", (job_id,))
             self._conn.commit()
 
+    def admin_update_payload(self, job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            row = self._conn.execute("SELECT base_id, status FROM stock_jobs WHERE id = ?", (job_id,)).fetchone()
+            if not row:
+                raise KeyError(job_id)
+            if row["status"] not in {"needs_review", "failed"}:
+                raise ValueError("只有需复核或失败任务可以编辑")
+            base = self._conn.execute("SELECT payload FROM stock_bases WHERE id = ?", (row["base_id"],)).fetchone()
+            current = json.loads(base["payload"]) if base and base["payload"] else {}
+            merged = {**current, **payload}
+            sections = merged.get("sections") if isinstance(merged.get("sections"), list) else []
+            sources = merged.get("sources") if isinstance(merged.get("sources"), list) else []
+            valid_sources = [item for item in sources if isinstance(item, dict) and str(item.get("url") or item.get("source_url") or "").startswith(("http://", "https://"))]
+            compliance, hits = review_text([str(merged.get("title") or ""), str(merged.get("summary") or ""), *(str(item.get("body") or "") for item in sections if isinstance(item, dict))])
+            next_status = "completed" if sections and len(valid_sources) >= 2 and compliance == "approved" else "needs_review"
+            merged["sources"] = valid_sources
+            now = self._now().isoformat()
+            self._conn.execute("UPDATE stock_bases SET payload = ?, status = ?, compliance_status = ?, error = ?, updated_at = ? WHERE id = ?", (json.dumps(merged, ensure_ascii=False), next_status, compliance, "；".join(hits) if hits else None, now, row["base_id"]))
+            self._conn.execute("UPDATE stock_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?", (next_status, "；".join(hits) if hits else None, now, job_id))
+            self._conn.commit()
+        if next_status == "completed":
+            self._create_private_report(job_id)
+        return self.get_job_for_admin(job_id)
+
 
 stock_analysis_service: StockAnalysisService | None = None

@@ -969,7 +969,13 @@
       if (badge) badge.textContent = `共 ${data.count || 0} 条`;
       list.querySelectorAll("[data-stock-job-detail]").forEach((button) => button.addEventListener("click", async () => {
         const detail = await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobDetail)}`);
-        setAIContentStatus(detail.payload?.summary || detail.error || "暂无报告内容");
+        if (!detail.payload) return setAIContentStatus(detail.error || "暂无报告内容");
+        const summary = window.prompt("编辑个股报告摘要（保存后重新进行合规校验）", detail.payload.summary || "");
+        if (summary !== null && summary.trim()) {
+          await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobDetail)}`, { method: "PUT", body: JSON.stringify({ ...detail.payload, summary: summary.trim() }) });
+          await loadStockJobs();
+          setAIContentStatus("个股报告已保存并重新审核");
+        }
       }));
       list.querySelectorAll("[data-stock-job-retry]").forEach((button) => button.addEventListener("click", async () => {
         await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobRetry)}/retry`, { method: "POST" });
