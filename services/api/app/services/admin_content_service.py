@@ -129,7 +129,9 @@ class AdminContentService:
         return AdminAgentStatus(configured=True, ok=True, message=f"PicoClaw API Bridge 连接正常{task_text}")
 
     def list_ai_content(self, module: str | None = None, status: str | None = None) -> AdminAIContentResponse:
-        items = list(self._content_pool.values())
+        # Individual-stock reports are private user records. Their exception
+        # review lives in StockAnalysisService, not in the public content pool.
+        items = [item for item in self._content_pool.values() if item.module != "stock"]
         if module:
             items = [item for item in items if item.module == module]
         # Older builds could create a static market placeholder through the
@@ -187,6 +189,8 @@ class AdminContentService:
         module = payload.module or "market"
         if module == "market":
             raise ValueError("Market reports must be generated through /market/reports/generate")
+        if module == "stock":
+            raise ValueError("Stock reports are private user content; use /stock-jobs instead")
         target_ref = payload.target_ref.strip() or self._default_target_ref(module)
         title, summary, body, task_name = self._sample_content(module, target_ref)
         item = AdminAIContentItem(

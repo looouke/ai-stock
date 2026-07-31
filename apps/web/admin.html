@@ -235,7 +235,7 @@
                   <input id="agentScreeningTask" type="text" value="stock_screening" />
                 </label>
               </div>
-              <p class="helper-text">统一设置只负责连接智能体。智能体产出的正式内容会进入“AI 内容审核”池，审核通过后再上架到前台。</p>
+              <p class="helper-text">统一设置只负责连接智能体。大盘等公开内容进入审核池后上架；个股报告仅对请求用户可见，异常任务在个股分析页复核。</p>
               <p id="agentProviderHint" class="helper-text">推荐使用 PicoClaw API Bridge：填写 http://你的机器:8765/task；只有直接连接 PicoClaw Gateway 时才填写 ws://...:18790/pico。</p>
               <div class="admin-actions">
                 <button id="adminSaveAgentSettings" type="button">保存智能体设置</button>
@@ -276,11 +276,11 @@
             </div>
           </section>
 
-          <section id="aiContentReview" class="admin-panel" data-admin-section="market stock">
+          <section id="aiContentReview" class="admin-panel" data-admin-section="market">
             <div class="section-head">
               <div>
                 <p class="section-kicker">AI Content Review</p>
-                <h2>AI 内容审核池</h2>
+                <h2>大盘报告审核池</h2>
               </div>
               <span id="adminAIContentStatus" class="status-badge">待加载</span>
             </div>
@@ -288,12 +288,7 @@
               <label>
                 模块
                 <select id="aiContentModuleFilter">
-                  <option value="">全部模块</option>
                   <option value="market">大盘分析</option>
-                  <option value="stock">个股分析</option>
-                  <option value="calendar">财经日历</option>
-                  <option value="question">财经问答</option>
-                  <option value="screening">量化选股</option>
                 </select>
               </label>
               <label>
@@ -316,10 +311,6 @@
                   <option value="午间">午间</option>
                   <option value="收盘" selected>收盘</option>
                 </select>
-              </label>
-              <label data-ai-target-field>
-                股票代码或名称
-                <input id="aiContentTargetRef" type="text" placeholder="例如：600519、贵州茅台" />
               </label>
             </div>
             <div class="admin-actions">

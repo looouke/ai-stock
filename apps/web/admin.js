@@ -29,7 +29,7 @@
     agent: { title: "智能体管理", eyebrow: "Agent Control", description: "统一管理智能体网关、任务 Prompt 和技能路由。" },
     calendar: { title: "财经日历", eyebrow: "Calendar Operations", description: "管理新闻采集、事件提炼、审核发布与定时任务。" },
     market: { title: "大盘分析", eyebrow: "Market Intelligence", description: "生成、审核和发布 A 股大盘 AI 报告。" },
-    stock: { title: "个股分析", eyebrow: "Stock Intelligence", description: "查看和审核个股 AI 分析草稿与已发布内容。" },
+    stock: { title: "个股分析", eyebrow: "Stock Intelligence", description: "查看用户私有请求，并处理异常或需要人工复核的报告。" },
     member: { title: "会员服务", eyebrow: "Member Services", description: "配置会员可用的功能与服务入口。" },
     system: { title: "审核与功能", eyebrow: "Platform Rules", description: "查看自动审核规则与站点功能控制。" }
   };
@@ -804,21 +804,12 @@
   }
 
   function updateAIContentTargetField() {
-    const field = document.querySelector("[data-ai-target-field]");
-    const module = $("#aiContentModuleFilter")?.value;
     const marketFields = document.querySelectorAll("[data-ai-market-field]");
     const button = $("#adminGenerateAIContent");
-    if (field) field.hidden = module !== "stock";
     marketFields.forEach((marketField) => {
-      marketField.hidden = module !== "market";
+      marketField.hidden = false;
     });
-    if (button) {
-      button.textContent = module === "market"
-        ? "生成大盘报告"
-        : module === "stock"
-          ? "生成个股分析草稿"
-          : "生成 AI 草稿";
-    }
+    if (button) button.textContent = "生成大盘报告";
   }
 
   function updateAIContentSelectAllState() {
@@ -857,7 +848,7 @@
     const list = $("#adminAIContentList");
     if (!list) return;
     if (!items.length) {
-      list.innerHTML = '<div class="loading-line">暂无 AI 内容草稿。可以先点击“生成测试草稿”。</div>';
+      list.innerHTML = '<div class="loading-line">暂无大盘报告草稿。可以点击“生成大盘报告”。</div>';
       return;
     }
     list.innerHTML = items.map((item) => `
@@ -892,7 +883,6 @@
   function moduleLabel(module) {
     return {
       market: "大盘分析",
-      stock: "个股分析",
       calendar: "财经日历",
       question: "财经问答",
       screening: "量化选股"
@@ -900,38 +890,17 @@
   }
 
   async function generateAIContent() {
-    const module = $("#aiContentModuleFilter")?.value || "market";
-    const target = $("#aiContentTargetRef")?.value.trim() || "";
+    const module = "market";
     const button = $("#adminGenerateAIContent");
-    if (module === "stock" && !target) {
-      setAIContentStatus("请先输入股票代码或名称");
-      return;
-    }
     if (button) button.disabled = true;
-    setAIContentStatus(module === "market" ? "大盘报告生成中，智能体检索可能需要数分钟" : "生成中");
+    setAIContentStatus("大盘报告生成中，智能体检索可能需要数分钟");
     try {
-      let result;
-      if (module === "market") {
-        const reportDate = $("#marketReportDate")?.value || todayKey();
-        const session = $("#marketReportSession")?.value || "收盘";
-        result = await request("/market/reports/generate", {
-          method: "POST",
-          body: JSON.stringify({ report_date: reportDate, session, force: true })
-        });
-      } else if (module === "stock") {
-        result = await request("/stock-jobs/generate", {
-          method: "POST",
-          body: JSON.stringify({ stock: target })
-        });
-        await loadStockJobs();
-        setAIContentStatus(`真实个股任务已创建：${target}，请在下方用户请求列表查看处理状态`);
-        return;
-      } else {
-        result = await request("/ai-content/generate-sample", {
-          method: "POST",
-          body: JSON.stringify({ module, target_ref: target })
-        });
-      }
+      const reportDate = $("#marketReportDate")?.value || todayKey();
+      const session = $("#marketReportSession")?.value || "收盘";
+      const result = await request("/market/reports/generate", {
+        method: "POST",
+        body: JSON.stringify({ report_date: reportDate, session, force: true })
+      });
       await loadAIContent();
       const generationError = result?.payload?.generation_error;
       setAIContentStatus(generationError ? `生成失败：${generationError}` : "已生成，等待审核");
