@@ -285,7 +285,11 @@
       headers: { "Content-Type": "application/json", ...(options.headers || {}) }
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || "请求失败");
+    if (!response.ok) {
+      const error = new Error(data.detail || "请求失败");
+      error.status = response.status;
+      throw error;
+    }
     return data;
   }
 
@@ -296,7 +300,11 @@
       headers: { "Content-Type": "application/json", ...(options.headers || {}) }
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || "请求失败");
+    if (!response.ok) {
+      const error = new Error(data.detail || "请求失败");
+      error.status = response.status;
+      throw error;
+    }
     return data;
   }
 
@@ -945,7 +953,15 @@
   async function initMembershipPage() {
     if (!document.getElementById("memberPoints")) return;
     try { await loadMemberSummary(); }
-    catch (error) { window.location.href = "./login.html?next=member.html"; return; }
+    catch (error) {
+      const alreadyRedirected = new URLSearchParams(window.location.search).get("auth") === "1";
+      if (error.status === 401 && !alreadyRedirected) {
+        window.location.href = `./login.html?next=${encodeURIComponent("./member.html?auth=1")}`;
+        return;
+      }
+      setMemberMessage(error.status === 401 ? "登录状态未生效，请重新登录后刷新本页。" : `会员信息读取失败：${error.message || "请稍后刷新重试"}`);
+      return;
+    }
     document.getElementById("memberRefresh")?.addEventListener("click", () => loadMemberSummary().catch((error) => setMemberMessage(error.message)));
     document.getElementById("memberCheckIn")?.addEventListener("click", async () => {
       try { const data = await membershipRequest("/check-in", { method: "POST" }); renderMemberSummary(data); setMemberMessage(`签到成功，获得 ${data.awarded} 积分。`); await loadMemberSummary(); }
