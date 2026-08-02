@@ -296,6 +296,9 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .admin-table-head { padding: 10px 12px; color: var(--muted); font-size: 13px; font-weight: 900; }
 .admin-news-list { display: grid; gap: 10px; }
 .admin-news-item { padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.member-summary-row { display: flex; flex-wrap: wrap; gap: 0; margin: 14px 0 4px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.member-summary-row span { padding: 10px 18px 10px 0; margin-right: 18px; color: var(--muted); font-size: 13px; font-weight: 800; }
+.member-summary-row strong { margin-left: 4px; color: #172c35; font-size: 15px; }
 .member-toolbar { grid-template-columns: minmax(220px, 1fr) 150px auto minmax(120px, 1fr); margin-top: 20px; }
 .member-toolbar button { min-height: 42px; }
 .member-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
@@ -307,6 +310,7 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .member-table strong { display: block; color: #172c35; font-size: 14px; }
 .member-table small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .member-table td > span:not(.member-status) { display: block; white-space: nowrap; }
+.member-expiring-note { color: #ac6a1e !important; font-weight: 900; }
 .member-quota-cell { min-width: 195px; color: #52616a; line-height: 1.55; }
 .member-status { display: inline-flex; min-width: 44px; justify-content: center; padding: 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 900; }
 .member-status-free { background: #edf1f2; color: #52616a; }
