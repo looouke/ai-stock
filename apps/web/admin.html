@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>管理员后台 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260730-market-chart-1" />
+    <link rel="stylesheet" href="./styles.css?v=20260802-member-table-1" />
   </head>
   <body>
     <header class="topbar">
@@ -492,11 +492,12 @@
             <p class="section-kicker">Member Operations</p>
             <h2>会员运营工作台</h2>
             <div id="memberOverview" class="market-board member-benefits"><div class="metric"><span>注册会员</span><strong>--</strong></div><div class="metric"><span>有效付费</span><strong>--</strong></div><div class="metric"><span>今日活跃</span><strong>--</strong></div><div class="metric"><span>7 日到期</span><strong>--</strong></div><div class="metric"><span>今日兑换积分</span><strong>--</strong></div></div>
-            <div class="admin-toolbar"><input id="memberSearch" type="search" placeholder="按邮箱搜索" /><select id="memberStatusFilter"><option value="">全部状态</option><option value="free">免费</option><option value="paid">付费</option><option value="suspended">已暂停</option></select><button id="memberSearchButton" type="button">查询会员</button></div>
-            <div id="memberList" class="admin-news-list" aria-live="polite"></div>
-            <div><p class="section-kicker">Expiring Soon</p><div id="memberExpiringList" class="admin-rule-list">正在读取即将到期会员。</div></div>
-            <div id="memberDetail" class="admin-panel muted-panel" hidden></div>
+            <div class="admin-toolbar member-toolbar"><label>邮箱搜索<input id="memberSearch" type="search" placeholder="输入会员邮箱" /></label><label>会员状态<select id="memberStatusFilter"><option value="">全部状态</option><option value="free">免费</option><option value="paid">付费</option><option value="suspended">已暂停</option></select></label><button id="memberSearchButton" type="button">查询会员</button><span id="memberListSummary" class="helper-text">正在读取会员列表</span></div>
+            <div class="member-table-wrap"><table class="member-table"><thead><tr><th>会员账号</th><th>状态</th><th>积分</th><th>今日额度</th><th>注册 / 最近活跃</th><th>会员到期</th><th>操作</th></tr></thead><tbody id="memberList" aria-live="polite"></tbody></table></div>
+            <div class="member-expiring"><p class="section-kicker">Expiring Soon</p><div id="memberExpiringList" class="member-expiring-list">正在读取即将到期会员。</div></div>
           </section>
+
+          <section id="memberDetail" class="admin-panel muted-panel" data-admin-section="member" hidden></section>
 
           <section id="memberExchangeSettings" class="admin-panel muted-panel" data-admin-section="member">
             <p class="section-kicker">Points Exchange</p>
@@ -525,6 +526,6 @@
       </footer>
     </main>
 
-    <script src="./admin.js?v=20260802-member-operations-1"></script>
+    <script src="./admin.js?v=20260802-member-table-1"></script>
   </body>
 </html>
