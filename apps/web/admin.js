@@ -125,7 +125,7 @@
       const [overview, members, rules, expiring] = await Promise.all([request("/members/overview"), request(`/members?query=${query}&status=${status}`), request("/members/exchange-rules"), request("/members/expiring")]);
       renderMemberOverview(overview);
       const list = $("#memberList");
-      if (list) list.innerHTML = (members.items || []).map((item) => `<tr><td><strong>${escapeHtml(item.email)}</strong><small>${escapeHtml(String(item.id || "").slice(0, 8))}</small></td><td><span class="member-status member-status-${escapeHtml(item.member_status)}">${escapeHtml(memberStatusLabel(item.member_status))}</span></td><td>${escapeHtml(item.points)}</td><td class="member-quota-cell">${escapeHtml(memberQuotaText(item.entitlements))}</td><td><span>${escapeHtml(String(item.created_at || "--").slice(0, 10))}</span><small>${escapeHtml(String(item.last_active_at || "从未").slice(0, 16))}</small></td><td>${escapeHtml(String(item.member_expires_at || "--").slice(0, 10))}</td><td><button type="button" class="member-manage-button" data-member-detail="${escapeHtml(item.id)}">管理</button></td></tr>`).join("") || "<tr><td colspan=\"7\" class=\"member-empty\">未找到符合条件的会员。</td></tr>";
+      if (list) list.innerHTML = (members.items || []).map((item) => `<tr><td><strong>${escapeHtml(item.email)}</strong><small>${escapeHtml(String(item.id || "").slice(0, 8))}</small></td><td><span class="member-status member-status-${escapeHtml(item.member_status)}">${escapeHtml(memberStatusLabel(item.member_status))}</span></td><td>${escapeHtml(item.points)}</td><td><span>${escapeHtml(String(item.created_at || "--").slice(0, 10))}</span><small>${escapeHtml(String(item.last_active_at || "从未").slice(0, 16))}</small></td><td>${escapeHtml(String(item.member_expires_at || "--").slice(0, 10))}</td><td><button type="button" class="member-manage-button" data-member-detail="${escapeHtml(item.id)}">管理</button></td></tr>`).join("") || "<tr><td colspan=\"6\" class=\"member-empty\">未找到符合条件的会员。</td></tr>";
       const summary = $("#memberListSummary");
       if (summary) summary.textContent = `共 ${members.count || 0} 位会员`;
       list?.querySelectorAll("[data-member-detail]").forEach((button) => button.addEventListener("click", () => loadMemberDetail(button.dataset.memberDetail)));
@@ -133,7 +133,7 @@
       if (expiringList) expiringList.innerHTML = (expiring.items || []).map((item) => `<span><strong>${escapeHtml(item.email)}</strong><time>${escapeHtml(String(item.member_expires_at || "").slice(0, 16))}</time></span>`).join("") || "<span>未来 7 天没有到期会员。</span>";
       const ruleList = $("#memberExchangeRuleList");
       if (ruleList) ruleList.innerHTML = (rules.rules || []).map((rule) => `<label> <input type="checkbox" data-member-rule-enabled="${escapeHtml(rule.feature)}" ${rule.enabled ? "checked" : ""} /> ${escapeHtml(memberFeatureLabel[rule.feature] || rule.feature)}<input data-member-rule-cost="${escapeHtml(rule.feature)}" type="number" min="1" value="${Number(rule.cost)}" />积分<input data-member-rule-units="${escapeHtml(rule.feature)}" type="number" min="1" value="${Number(rule.units)}" />次</label>`).join("");
-    } catch (error) { const list = $("#memberList"); if (list) list.innerHTML = `<tr><td colspan="7" class="member-empty">${escapeHtml(memberError(error))}</td></tr>`; }
+    } catch (error) { const list = $("#memberList"); if (list) list.innerHTML = `<tr><td colspan="6" class="member-empty">${escapeHtml(memberError(error))}</td></tr>`; }
   }
 
   async function loadMemberDetail(userId) {
