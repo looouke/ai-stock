@@ -307,6 +307,29 @@
     node.className = `auth-message ${kind}`.trim();
   }
 
+  async function initHeaderAccount() {
+    const header = document.querySelector(".topbar-right");
+    if (!header || document.querySelector(".account-link")) return;
+    try {
+      const data = await authRequest("/me");
+      const user = data.user || {};
+      const login = header.querySelector('.ghost-button[href="./login.html"]');
+      const register = header.querySelector('.solid-button[href="./register.html"]');
+      login?.remove();
+      register?.remove();
+      const email = String(user.email || "会员");
+      const status = user.member_status === "paid" ? "付费会员" : "会员";
+      const account = document.createElement("a");
+      account.className = "account-link";
+      account.href = "./member.html";
+      account.setAttribute("aria-label", "进入我的会员中心");
+      account.innerHTML = `<span class="account-avatar">${escapeHtml(email.slice(0, 1).toUpperCase())}</span><span class="account-copy"><strong>${escapeHtml(status)}</strong><small>${escapeHtml(email)}</small></span>`;
+      header.append(account);
+    } catch (error) {
+      // Unauthenticated visitors retain the static login and register actions.
+    }
+  }
+
   function initAuthPages() {
     const registerForm = document.getElementById("registerForm");
     const loginForm = document.getElementById("loginForm");
@@ -1077,6 +1100,7 @@
     initHomeCalendar();
     initStockEntry();
     initAuthPages();
+    initHeaderAccount();
     initStockAnalysis();
     initMarketDigest();
     initMarketPage();
