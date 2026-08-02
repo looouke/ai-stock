@@ -319,6 +319,16 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .member-manage-button { min-height: 34px; border: 1px solid #b9d9d3; border-radius: 6px; padding: 0 10px; background: #f3fbf8; color: var(--teal-dark); font-size: 13px; font-weight: 900; cursor: pointer; }
 .member-manage-button:hover { border-color: var(--teal); background: #e4f4ef; }
 .member-empty { padding: 28px !important; color: var(--muted) !important; text-align: center; }
+.member-inline-detail td { padding: 0 !important; background: #f6faf9; }
+.member-inline-detail:hover { background: #f6faf9 !important; }
+.member-inline-detail td > div, .member-inline-loading { padding: 16px; }
+.member-inline-head { display: flex; align-items: center; gap: 14px; padding-bottom: 14px !important; border-bottom: 1px solid var(--line); }
+.member-inline-head strong { font-size: 14px; }
+.member-inline-head span { color: var(--muted); font-size: 13px; }
+.member-inline-head button { margin-left: auto; min-height: 30px; border: 0; background: transparent; color: var(--teal-dark); font-weight: 900; cursor: pointer; }
+.member-inline-loading { color: var(--muted); }
+.member-inline-history { margin-top: 16px; border-top: 1px solid var(--line); }
+.member-inline-history summary { padding: 12px 0 0; color: var(--teal-dark); font-size: 13px; font-weight: 900; cursor: pointer; }
 .member-expiring { margin-top: 18px; }
 .member-expiring-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .member-expiring-list > span { display: inline-flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #344150; font-size: 13px; }
