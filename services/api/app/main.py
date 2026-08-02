@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import admin, auth, calendar, intelligence, questions, quota, reports, search, stock_analysis, stocks, subscriptions, market
+from app.routers import admin, auth, calendar, intelligence, membership, questions, quota, reports, search, stock_analysis, stocks, subscriptions, market
 from app.services.calendar_scheduler import CalendarScheduler
 from app.services.market_scheduler import MarketScheduler
 from app.services import stock_analysis_service as stock_service_module
@@ -21,6 +21,7 @@ app.add_middleware(
 
 app.include_router(stocks.router, prefix="/api/stocks", tags=["stocks"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
+app.include_router(membership.router, prefix="/api/membership", tags=["membership"])
 app.include_router(stock_analysis.router, prefix="/api/stock-analysis", tags=["stock-analysis"])
 app.include_router(calendar.router, prefix="/api/calendar", tags=["calendar"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])

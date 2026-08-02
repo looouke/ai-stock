@@ -489,14 +489,21 @@
           </section>
 
           <section id="featureSettings" class="admin-panel muted-panel" data-admin-section="member">
-            <p class="section-kicker">Feature Settings</p>
-            <h2>前台功能设置</h2>
-            <div class="admin-setting-grid">
-              <label><input type="checkbox" checked /> 首页展示财经日历入口</label>
-              <label><input type="checkbox" checked /> 前台仅展示已上架新闻</label>
-              <label><input type="checkbox" checked /> 日历新闻链接打开新窗口</label>
-              <label><input type="checkbox" /> 自动审核后发送管理员通知</label>
-            </div>
+            <p class="section-kicker">Member Operations</p>
+            <h2>会员运营工作台</h2>
+            <div id="memberOverview" class="market-board member-benefits"><div class="metric"><span>注册会员</span><strong>--</strong></div><div class="metric"><span>有效付费</span><strong>--</strong></div><div class="metric"><span>今日活跃</span><strong>--</strong></div><div class="metric"><span>7 日到期</span><strong>--</strong></div><div class="metric"><span>今日兑换积分</span><strong>--</strong></div></div>
+            <div class="admin-toolbar"><input id="memberSearch" type="search" placeholder="按邮箱搜索" /><select id="memberStatusFilter"><option value="">全部状态</option><option value="free">免费</option><option value="paid">付费</option><option value="suspended">已暂停</option></select><button id="memberSearchButton" type="button">查询会员</button></div>
+            <div id="memberList" class="admin-news-list" aria-live="polite"></div>
+            <div><p class="section-kicker">Expiring Soon</p><div id="memberExpiringList" class="admin-rule-list">正在读取即将到期会员。</div></div>
+            <div id="memberDetail" class="admin-panel muted-panel" hidden></div>
+          </section>
+
+          <section id="memberExchangeSettings" class="admin-panel muted-panel" data-admin-section="member">
+            <p class="section-kicker">Points Exchange</p>
+            <h2>积分兑换规则</h2>
+            <p class="section-note">规则变更即时影响前台兑换入口；兑换只增加当天对应服务次数。</p>
+            <div id="memberExchangeRuleList" class="admin-setting-grid"></div>
+            <div class="admin-actions"><button id="memberSaveRules" type="button">保存兑换规则</button></div>
           </section>
 
           <section id="auditSettings" class="admin-panel muted-panel" data-admin-section="system">

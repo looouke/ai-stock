@@ -4,6 +4,7 @@
   const MARKET_API_BASE = "http://127.0.0.1:8100/api/market";
   const AUTH_API_BASE = "http://127.0.0.1:8100/api/auth";
   const STOCK_ANALYSIS_API_BASE = "http://127.0.0.1:8100/api/stock-analysis";
+  const MEMBERSHIP_API_BASE = "http://127.0.0.1:8100/api/membership";
 
   const eventCache = new Map();
   const summaryCache = new Map();
@@ -279,6 +280,17 @@
 
   async function authRequest(path, options = {}) {
     const response = await fetch(`${AUTH_API_BASE}${path}`, {
+      ...options,
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "请求失败");
+    return data;
+  }
+
+  async function membershipRequest(path, options = {}) {
+    const response = await fetch(`${MEMBERSHIP_API_BASE}${path}`, {
       ...options,
       credentials: "include",
       headers: { "Content-Type": "application/json", ...(options.headers || {}) }
@@ -862,6 +874,70 @@
     }
   }
 
+  function setMemberMessage(message) {
+    const node = document.getElementById("memberStatusMessage");
+    if (node) node.textContent = message || "";
+  }
+
+  function renderMemberSummary(data) {
+    const user = data.user || {};
+    const entitlements = data.entitlements || {};
+    const labels = { free: "免费会员", paid: "付费会员", suspended: "账号已暂停" };
+    document.getElementById("memberLevel")?.replaceChildren(document.createTextNode(labels[user.member_status] || "会员"));
+    const expiry = user.member_expires_at ? `到期 ${String(user.member_expires_at).slice(0, 10)}` : (user.is_paid ? "有效期未设置" : "当前免费");
+    document.getElementById("memberExpiry")?.replaceChildren(document.createTextNode(expiry));
+    document.getElementById("memberPoints")?.replaceChildren(document.createTextNode(String(user.points ?? 0)));
+    const setQuota = (id, feature) => {
+      const quota = entitlements[feature] || {};
+      document.getElementById(id)?.replaceChildren(document.createTextNode(`${quota.remaining_today ?? 0}/${quota.daily_limit ?? 0}`));
+    };
+    setQuota("memberStockQuota", "stock"); setQuota("memberQuestionQuota", "question"); setQuota("memberScreeningQuota", "screening");
+    document.getElementById("freeAskQuota")?.replaceChildren(document.createTextNode(String(entitlements.question?.remaining_today ?? 0)));
+    document.getElementById("freeScreenerQuota")?.replaceChildren(document.createTextNode(String(entitlements.screening?.remaining_today ?? 0)));
+    const rules = Array.isArray(data.rules) ? data.rules : [];
+    const labelsByFeature = { stock: "个股分析", question: "财经问答", screening: "量化选股" };
+    const holder = document.getElementById("memberExchangeRules");
+    if (holder) holder.innerHTML = rules.filter((rule) => rule.enabled).map((rule) => `<button type="button" class="secondary-button" data-member-redeem="${escapeHtml(rule.feature)}">${escapeHtml(labelsByFeature[rule.feature] || rule.feature)}：${escapeHtml(rule.cost)} 积分换 ${escapeHtml(rule.units)} 次</button>`).join("") || "<span class=\"muted-text\">当前没有可兑换权益。</span>";
+    holder?.querySelectorAll("[data-member-redeem]").forEach((button) => button.addEventListener("click", async () => {
+      try { renderMemberSummary(await membershipRequest("/redeem", { method: "POST", body: JSON.stringify({ feature: button.dataset.memberRedeem }) })); setMemberMessage("兑换成功，额度已即时增加。"); }
+      catch (error) { setMemberMessage(error.message); }
+    }));
+  }
+
+  async function loadMemberSummary() {
+    const data = await membershipRequest("/summary");
+    renderMemberSummary(data);
+    const ledger = await membershipRequest("/points");
+    const holder = document.getElementById("memberPointLedger");
+    if (holder) holder.innerHTML = (Array.isArray(ledger) ? ledger : []).map((item) => `<span>${escapeHtml(String(item.created_at || "").slice(0, 16))}｜${escapeHtml(item.note)}｜${Number(item.delta) > 0 ? "+" : ""}${escapeHtml(item.delta)} 分｜余额 ${escapeHtml(item.balance_after)}</span>`).join("") || "<span>暂无积分流水。</span>";
+    return data;
+  }
+
+  async function initMembershipPage() {
+    if (!document.getElementById("memberPoints")) return;
+    try { await loadMemberSummary(); }
+    catch (error) { window.location.href = "./login.html?next=member.html"; return; }
+    document.getElementById("memberRefresh")?.addEventListener("click", () => loadMemberSummary().catch((error) => setMemberMessage(error.message)));
+    document.getElementById("memberCheckIn")?.addEventListener("click", async () => {
+      try { const data = await membershipRequest("/check-in", { method: "POST" }); renderMemberSummary(data); setMemberMessage(`签到成功，获得 ${data.awarded} 积分。`); await loadMemberSummary(); }
+      catch (error) { setMemberMessage(error.message); }
+    });
+    document.getElementById("askForm")?.addEventListener("submit", async (event) => {
+      event.preventDefault(); const input = document.getElementById("askInput"); const answer = document.getElementById("askAnswer"); const button = document.getElementById("askSubmit");
+      if (!input?.value.trim()) return;
+      button.disabled = true; answer.textContent = "智能体正在检索并分析公开信息...";
+      try { const data = await fetch("http://127.0.0.1:8100/api/questions", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: input.value.trim() }) }); const payload = await data.json(); if (!data.ok) throw new Error(payload.detail || "问答生成失败"); answer.textContent = payload.answer; await loadMemberSummary(); }
+      catch (error) { answer.textContent = error.message; } finally { button.disabled = false; }
+    });
+    document.getElementById("stockPickerForm")?.addEventListener("submit", async (event) => {
+      event.preventDefault(); const result = document.getElementById("screenerResults"); const form = event.currentTarget; const button = form.querySelector("button[type=submit]");
+      button.disabled = true; result.textContent = "智能体正在生成候选池...";
+      const value = (id) => document.getElementById(id)?.value || "";
+      try { const data = await membershipRequest("/screening", { method: "POST", body: JSON.stringify({ market_cap: value("screenerMarketCap"), valuation: value("screenerValuation"), profit: value("screenerProfit"), momentum: value("screenerMomentum"), industry: value("screenerIndustry") }) }); const rows = data.result?.candidates || []; result.innerHTML = `<p>${escapeHtml(data.result?.summary || "")}</p>${rows.map((item) => `<article class="report-card"><h3>${escapeHtml(item.name || item.code || "候选标的")}</h3><p>${escapeHtml(item.reason || "")}</p><p>风险：${escapeHtml((item.risks || []).join("；"))}</p></article>`).join("")}`; renderMemberSummary({ user: (await membershipRequest("/summary")).user, entitlements: data.entitlements, rules: (await membershipRequest("/exchange-rules")).rules }); }
+      catch (error) { result.textContent = error.message; } finally { button.disabled = false; }
+    });
+  }
+
   function initMemberEntry() {
     const form = document.getElementById("homeMemberForm");
     const label = document.getElementById("homeMemberLabel");
@@ -948,7 +1024,15 @@
       });
     });
 
-    checkIn?.addEventListener("click", () => {
+    checkIn?.addEventListener("click", async () => {
+      try {
+        const data = await membershipRequest("/check-in", { method: "POST" });
+        userPoints = Number(data.points ?? userPoints);
+        render();
+        return;
+      } catch (error) {
+        if (!/401|登录|请先/.test(error.message || "")) return;
+      }
       const today = toDateKey(new Date());
       if (localStorage.getItem("lastCheckInDate") === today) return;
       userPoints += 1;
@@ -998,6 +1082,7 @@
     initMarketPage();
     initMarketChart();
     initMemberEntry();
+    initMembershipPage();
     initGuessCard();
     initOpenClawSearchLinks();
   });

@@ -2,16 +2,15 @@ from uuid import uuid4
 
 from app.agents.openclaw_client import OpenClawAgentClient
 from app.compliance.guard import DISCLAIMER, review_text, soften_compliance_risk
-from app.core.config import settings
+from app.services.admin_content_service import AdminContentService
 from app.models.schemas import QuestionRequest, QuestionResponse
 
 
 class QuestionService:
-    async def answer(self, request: QuestionRequest) -> QuestionResponse:
-        daily_limit = 10 if request.is_paid_user else 1
-        answer = await self._answer_with_agent(request)
+    async def answer(self, request: QuestionRequest, user: dict) -> QuestionResponse:
+        answer = await self._answer_with_agent(request, user)
         if not answer:
-            answer = self._fallback_answer()
+            raise RuntimeError("智能体未返回有效财经问答，请稍后重试")
         status, hits = review_text([request.question, answer])
         if hits:
             answer = soften_compliance_risk(answer)
@@ -19,18 +18,21 @@ class QuestionService:
             answer_id=str(uuid4()),
             status="completed",
             answer=answer,
-            remaining_today=daily_limit - 1,
+            remaining_today=0,
             disclaimer=DISCLAIMER,
             compliance_status=status,
         )
 
-    async def _answer_with_agent(self, request: QuestionRequest) -> str | None:
-        if settings.analysis_provider.lower() != "openclaw" or not settings.openclaw_endpoint:
+    async def _answer_with_agent(self, request: QuestionRequest, user: dict) -> str | None:
+        content = AdminContentService()
+        cfg = content.get_agent_settings()
+        route = content.get_agent_task_prompt("question")
+        if not cfg.enabled or not cfg.endpoint or not route or not route.enabled:
             return None
         client = OpenClawAgentClient(
-            settings.openclaw_endpoint,
-            api_key=settings.openclaw_api_key,
-            timeout_seconds=settings.openclaw_timeout_seconds,
+            cfg.endpoint,
+            api_key=cfg.api_key or None,
+            timeout_seconds=cfg.timeout_seconds,
         )
         output_schema = {
             "answer": "string",
@@ -40,19 +42,15 @@ class QuestionService:
         }
         try:
             data = await client.run_task(
-                settings.openclaw_question_task,
+                route.task_name or cfg.question_answer_task,
                 input_payload={
                     "question": request.question,
-                    "is_paid_user": request.is_paid_user,
                     "scope": "financial_market_question",
+                    "member_level": user["member_status"],
                 },
                 output_schema=output_schema,
-                tools=[
-                    "multi-search-engine",
-                    "news-search",
-                    "announcement-search",
-                    "market-data",
-                ],
+                tools=route.tools,
+                instructions=[route.prompt, "只返回符合 output_schema 的严格 JSON。"],
             )
         except Exception:
             return None
@@ -67,11 +65,3 @@ class QuestionService:
         if risk_notes:
             parts.append("风险提示：" + "；".join(str(item) for item in risk_notes[:3]))
         return "\n".join(parts)
-
-    def _fallback_answer(self) -> str:
-        answer = (
-            "这个问题会由财经 AI Agent 结合行情、公告、新闻、搜索、舆情和行业数据综合回答。"
-            "当前为接口骨架示例：正式环境将调用 OpenClaw / OpenAI Agent / MCP 工具链，"
-            "并对回答做合规审查，避免给出确定性交易指令或收益承诺。"
-        )
-        return answer

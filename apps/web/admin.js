@@ -64,6 +64,7 @@
         loadMarketChartSettings();
       }
     }
+    if (activeAdminView === "member") loadMemberOperations();
     if (updateHash) history.replaceState(null, "", `#${activeAdminView}`);
   }
 
@@ -98,6 +99,54 @@
       throw new Error(text || `请求失败 ${response.status}`);
     }
     return response.json();
+  }
+
+  const memberFeatureLabel = { stock: "个股分析", question: "财经问答", screening: "量化选股" };
+
+  function memberError(error) { return String(error?.message || "操作失败").replace(/^\{.*?"detail":"?/, "").replace(/"?\}$/, ""); }
+
+  function renderMemberOverview(data) {
+    const labels = ["total_users", "paid_users", "active_today", "expiring_soon", "redeemed_today"];
+    document.querySelectorAll("#memberOverview strong").forEach((node, index) => { node.textContent = String(data[labels[index]] ?? 0); });
+  }
+
+  function memberQuotaText(entitlements) {
+    return Object.entries(entitlements || {}).map(([key, item]) => `${memberFeatureLabel[key] || key} ${item.remaining_today}/${item.daily_limit}`).join(" ｜ ");
+  }
+
+  async function loadMemberOperations() {
+    try {
+      const query = encodeURIComponent($("#memberSearch")?.value.trim() || "");
+      const status = encodeURIComponent($("#memberStatusFilter")?.value || "");
+      const [overview, members, rules, expiring] = await Promise.all([request("/members/overview"), request(`/members?query=${query}&status=${status}`), request("/members/exchange-rules"), request("/members/expiring")]);
+      renderMemberOverview(overview);
+      const list = $("#memberList");
+      if (list) list.innerHTML = (members.items || []).map((item) => `<article class="admin-news-item"><div><strong>${escapeHtml(item.email)}</strong><p>${escapeHtml(item.member_status === "paid" ? "付费会员" : item.member_status === "suspended" ? "已暂停" : "免费会员")}｜积分 ${item.points}｜${escapeHtml(memberQuotaText(item.entitlements))}</p><p class="helper-text">注册 ${escapeHtml(String(item.created_at || "").slice(0, 10))}｜到期 ${escapeHtml(String(item.member_expires_at || "--").slice(0, 10))}｜最近活跃 ${escapeHtml(String(item.last_active_at || "--").slice(0, 16))}</p></div><div class="admin-row-actions"><button type="button" data-member-detail="${escapeHtml(item.id)}">管理</button></div></article>`).join("") || "<p class=\"muted-text\">未找到会员。</p>";
+      list?.querySelectorAll("[data-member-detail]").forEach((button) => button.addEventListener("click", () => loadMemberDetail(button.dataset.memberDetail)));
+      const expiringList = $("#memberExpiringList");
+      if (expiringList) expiringList.innerHTML = (expiring.items || []).map((item) => `<span>${escapeHtml(item.email)}｜${escapeHtml(String(item.member_expires_at || "").slice(0, 16))}</span>`).join("") || "<span>未来 7 天没有到期会员。</span>";
+      const ruleList = $("#memberExchangeRuleList");
+      if (ruleList) ruleList.innerHTML = (rules.rules || []).map((rule) => `<label> <input type="checkbox" data-member-rule-enabled="${escapeHtml(rule.feature)}" ${rule.enabled ? "checked" : ""} /> ${escapeHtml(memberFeatureLabel[rule.feature] || rule.feature)}<input data-member-rule-cost="${escapeHtml(rule.feature)}" type="number" min="1" value="${Number(rule.cost)}" />积分<input data-member-rule-units="${escapeHtml(rule.feature)}" type="number" min="1" value="${Number(rule.units)}" />次</label>`).join("");
+    } catch (error) { const list = $("#memberList"); if (list) list.textContent = memberError(error); }
+  }
+
+  async function loadMemberDetail(userId) {
+    const panel = $("#memberDetail"); if (!panel) return;
+    try {
+      const data = await request(`/members/${encodeURIComponent(userId)}`); const user = data.user;
+      panel.hidden = false;
+      panel.innerHTML = `<div class="section-head"><div><p class="section-kicker">Member Detail</p><h2>${escapeHtml(user.email)}</h2><p>${escapeHtml(memberQuotaText(data.entitlements))}</p></div></div><div class="admin-settings-grid"><label>会员状态<select id="memberEditStatus"><option value="free">免费</option><option value="paid">付费</option><option value="suspended">暂停</option></select></label><label>到期时间<input id="memberEditExpires" type="datetime-local" value="${escapeHtml(String(user.member_expires_at || "").slice(0, 16))}" /></label><label>管理员备注<textarea id="memberEditNote">${escapeHtml(user.admin_note || "")}</textarea></label></div><div class="admin-actions"><button type="button" id="memberSaveDetail">保存会员状态</button></div><div class="admin-settings-grid"><label>积分调整<input id="memberPointDelta" type="number" value="0" /></label><label>调整原因<input id="memberPointNote" type="text" placeholder="必须填写" /></label></div><div class="admin-actions"><button type="button" id="memberAdjustPoints">调整积分</button></div><div class="admin-settings-grid"><label>服务额度<select id="memberBenefitFeature"><option value="stock">个股分析</option><option value="question">财经问答</option><option value="screening">量化选股</option></select></label><label>增减次数<input id="memberBenefitUnits" type="number" value="1" /></label><label>调整原因<input id="memberBenefitNote" type="text" placeholder="必须填写" /></label></div><div class="admin-actions"><button type="button" id="memberAdjustBenefit">调整今日额度</button></div><div class="admin-rule-list"><span>积分流水</span>${(data.points || []).map((item) => `<span>${escapeHtml(String(item.created_at).slice(0, 16))}｜${escapeHtml(item.note)}｜${item.delta > 0 ? "+" : ""}${item.delta}｜余额 ${item.balance_after}</span>`).join("") || "<span>暂无</span>"}<span>管理员操作</span>${(data.audits || []).map((item) => `<span>${escapeHtml(String(item.created_at).slice(0, 16))}｜${escapeHtml(item.action)}｜${escapeHtml(item.note)}</span>`).join("") || "<span>暂无</span>"}</div>`;
+      $("#memberEditStatus").value = user.member_status;
+      $("#memberSaveDetail")?.addEventListener("click", async () => { try { await request(`/members/${userId}`, { method: "PUT", body: JSON.stringify({ status: $("#memberEditStatus").value, expires_at: $("#memberEditExpires").value || null, note: $("#memberEditNote").value.trim() }) }); await loadMemberOperations(); await loadMemberDetail(userId); } catch (error) { alert(memberError(error)); } });
+      $("#memberAdjustPoints")?.addEventListener("click", async () => { try { await request(`/members/${userId}/points`, { method: "POST", body: JSON.stringify({ delta: Number($("#memberPointDelta").value), note: $("#memberPointNote").value.trim() }) }); await loadMemberOperations(); await loadMemberDetail(userId); } catch (error) { alert(memberError(error)); } });
+      $("#memberAdjustBenefit")?.addEventListener("click", async () => { try { await request(`/members/${userId}/benefits`, { method: "POST", body: JSON.stringify({ feature: $("#memberBenefitFeature").value, units: Number($("#memberBenefitUnits").value), note: $("#memberBenefitNote").value.trim() }) }); await loadMemberOperations(); await loadMemberDetail(userId); } catch (error) { alert(memberError(error)); } });
+    } catch (error) { panel.hidden = false; panel.textContent = memberError(error); }
+  }
+
+  async function saveMemberRules() {
+    const rules = ["stock", "question", "screening"].map((feature) => ({ feature, enabled: Boolean(document.querySelector(`[data-member-rule-enabled="${feature}"]`)?.checked), cost: Number(document.querySelector(`[data-member-rule-cost="${feature}"]`)?.value || 0), units: Number(document.querySelector(`[data-member-rule-units="${feature}"]`)?.value || 0) }));
+    try { await request("/members/exchange-rules", { method: "PUT", body: JSON.stringify({ rules }) }); await loadMemberOperations(); }
+    catch (error) { alert(memberError(error)); }
   }
 
   function selectedIds() {
@@ -1296,6 +1345,10 @@
       loadItems();
       loadEvents();
     });
+    $("#memberSearchButton")?.addEventListener("click", loadMemberOperations);
+    $("#memberStatusFilter")?.addEventListener("change", loadMemberOperations);
+    $("#memberSearch")?.addEventListener("keydown", (event) => { if (event.key === "Enter") loadMemberOperations(); });
+    $("#memberSaveRules")?.addEventListener("click", saveMemberRules);
     $("#adminCalendarEventStatusFilter")?.addEventListener("change", loadEvents);
     $("#adminCalendarEventDate")?.addEventListener("change", loadEvents);
     $("#adminCalendarQuery")?.addEventListener("keydown", (event) => {

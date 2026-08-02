@@ -18,12 +18,12 @@
     <main id="top">
       <section class="hero member-hero">
         <div class="hero-copy"><p class="eyebrow">Member Services</p><h1>会员专属 AI 服务</h1><p class="lede">会员可获得更高的财经问答额度、个性化个股分析能力，以及每日 1 支股票分析报告的邮箱推送。</p><div class="hero-actions"><a class="secondary-button" href="#memberAsk">问一个财经问题</a><a class="link-button" href="#subscribe">邮箱订阅报告</a></div></div>
-        <div class="query-panel"><p class="section-kicker">权益概览</p><div class="market-board member-benefits"><div class="metric"><span>免费问答</span><strong>1 次/日</strong></div><div class="metric"><span>会员问答</span><strong>5 次/日</strong></div><div class="metric"><span>免费选股</span><strong>1 次/日</strong></div><div class="metric"><span>会员选股</span><strong>5 次/日</strong></div></div></div>
+        <div class="query-panel"><p class="section-kicker">我的权益</p><div class="market-board member-benefits"><div class="metric"><span id="memberLevel">正在读取</span><strong id="memberExpiry">--</strong></div><div class="metric"><span>积分余额</span><strong id="memberPoints">--</strong></div><div class="metric"><span>个股分析</span><strong id="memberStockQuota">--</strong></div><div class="metric"><span>财经问答</span><strong id="memberQuestionQuota">--</strong></div><div class="metric"><span>量化选股</span><strong id="memberScreeningQuota">--</strong></div></div><div class="admin-actions"><button id="memberCheckIn" type="button">每日签到</button><button id="memberRefresh" type="button">刷新权益</button></div><p id="memberStatusMessage" class="helper-text"></p></div>
       </section>
 
       <section id="memberAsk" class="member-service-section">
         <div><p class="section-kicker">财经问答</p><h2>问一个财经股票相关的问题</h2><p class="lede">后台预留 OpenClaw / OpenAI Agent / MCP 工具链接口，可结合行情、公告、新闻、搜索和舆情信息回答宽泛财经问题。</p></div>
-        <form id="askForm" class="member-panel"><label for="askInput">你的问题</label><textarea id="askInput" rows="5" placeholder="例如：A股现在更适合看成长还是红利？新能源车产业链最近怎么看？"></textarea><div class="quota-strip dialog-quota"><span>普通问答 <strong id="freeAskQuota">1</strong>/1</span><span>会员问答 <strong id="paidAskQuota">5</strong>/5</span></div><button id="askSubmit" type="submit">提交问题</button><div id="askAnswer" class="ask-answer">AI 回答会显示在这里。</div></form>
+        <form id="askForm" class="member-panel"><label for="askInput">你的问题</label><textarea id="askInput" rows="5" placeholder="例如：A股现在更适合看成长还是红利？新能源车产业链最近怎么看？"></textarea><div class="quota-strip dialog-quota"><span>今日剩余问答 <strong id="freeAskQuota">--</strong> 次</span></div><button id="askSubmit" type="submit">提交问题</button><div id="askAnswer" class="ask-answer">AI 回答会显示在这里。</div></form>
       </section>
 
       <section class="search-links-section" aria-label="OpenClaw 财经问答搜索入口">
@@ -41,7 +41,7 @@
       <section id="stockPicker" class="stock-picker-section">
         <div class="section-head"><div><p class="section-kicker">Quant Screener</p><h2>会员量化选股</h2><p class="lede">根据市值、估值、盈利质量、动量和行业偏好做简单筛选，生成候选股票池供后续 AI 深度分析。</p></div><span class="status-badge">会员功能</span></div>
         <form id="stockPickerForm" class="screener-panel" aria-label="会员量化选股条件">
-          <div class="quota-strip screener-quota"><span>普通选股 <strong id="freeScreenerQuota">1</strong>/1</span><span>会员选股 <strong id="paidScreenerQuota">5</strong>/5</span></div>
+          <div class="quota-strip screener-quota"><span>今日剩余选股 <strong id="freeScreenerQuota">--</strong> 次</span></div>
           <label for="screenerMarketCap">市值范围<select id="screenerMarketCap"><option value="large">大市值稳健</option><option value="mid">中等市值成长</option><option value="small">小市值高弹性</option></select></label>
           <label for="screenerValuation">估值条件<select id="screenerValuation"><option value="low">低估值</option><option value="reasonable">估值合理</option><option value="growth">成长溢价</option></select></label>
           <label for="screenerProfit">盈利质量<select id="screenerProfit"><option value="cashflow">现金流稳定</option><option value="roe">ROE 较高</option><option value="turnaround">盈利改善</option></select></label>
@@ -50,6 +50,12 @@
           <button type="submit">生成候选池</button>
         </form>
         <div id="screenerResults" class="screener-results" aria-live="polite"></div>
+      </section>
+
+      <section class="member-service-section">
+        <div><p class="section-kicker">Points Exchange</p><h2>积分兑换服务额度</h2><p class="lede">兑换仅增加当日对应服务次数，规则由后台统一管理。</p></div>
+        <div id="memberExchangeRules" class="search-link-grid" aria-live="polite"></div>
+        <div><p class="section-kicker">积分流水</p><div id="memberPointLedger" class="admin-rule-list">正在读取积分流水。</div></div>
       </section>
 
       <section id="subscribe" class="subscribe-section">

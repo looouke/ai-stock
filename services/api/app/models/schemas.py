@@ -67,7 +67,6 @@ class ReportResponse(BaseModel):
 
 class QuestionRequest(BaseModel):
     question: str = Field(min_length=2, max_length=1000)
-    is_paid_user: bool = False
 
 
 class QuestionResponse(BaseModel):
@@ -77,6 +76,46 @@ class QuestionResponse(BaseModel):
     remaining_today: int
     disclaimer: str
     compliance_status: str
+
+
+class MemberStatusUpdate(BaseModel):
+    status: str = Field(pattern="^(free|paid|suspended)$")
+    expires_at: str | None = Field(default=None, max_length=40)
+    note: str = Field(default="", max_length=500)
+
+
+class MemberPointsAdjust(BaseModel):
+    delta: int = Field(ge=-100000, le=100000)
+    note: str = Field(min_length=1, max_length=500)
+
+
+class MemberBenefitAdjust(BaseModel):
+    feature: str = Field(pattern="^(stock|question|screening)$")
+    units: int = Field(ge=-100, le=100)
+    note: str = Field(min_length=1, max_length=500)
+
+
+class MemberExchangeRule(BaseModel):
+    feature: str = Field(pattern="^(stock|question|screening)$")
+    enabled: bool = True
+    cost: int = Field(ge=1, le=100000)
+    units: int = Field(ge=1, le=100)
+
+
+class MemberExchangeRulesUpdate(BaseModel):
+    rules: list[MemberExchangeRule] = Field(default_factory=list)
+
+
+class MemberRedeemRequest(BaseModel):
+    feature: str = Field(pattern="^(stock|question|screening)$")
+
+
+class ScreeningRequest(BaseModel):
+    market_cap: str = Field(default="large", max_length=30)
+    valuation: str = Field(default="low", max_length=30)
+    profit: str = Field(default="cashflow", max_length=30)
+    momentum: str = Field(default="steady", max_length=30)
+    industry: str = Field(default="all", max_length=30)
 
 
 class EmailSubscriptionRequest(BaseModel):

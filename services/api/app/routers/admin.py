@@ -19,6 +19,10 @@ from app.models.schemas import (
     AdminCalendarNewsResponse,
     AdminCalendarNewsUpdate,
     CalendarSummary,
+    MemberBenefitAdjust,
+    MemberExchangeRulesUpdate,
+    MemberPointsAdjust,
+    MemberStatusUpdate,
 )
 from app.core.config import settings
 from app.agents.openclaw_client import OpenClawAgentClient
@@ -27,6 +31,7 @@ from app.services.admin_content_service import AdminContentService
 from app.services.market_service import MarketReportService
 from app.services.market_chart_service import market_chart_service
 from app.services import stock_analysis_service as stock_service_module
+from app.services.account_service import account_service
 
 router = APIRouter()
 content_service = AdminContentService()
@@ -37,6 +42,80 @@ calendar_service.set_content_service(content_service)
 def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
     if x_admin_token not in {"dev-admin", "admin"}:
         raise HTTPException(status_code=401, detail="Admin permission required")
+
+
+@router.get("/members/overview")
+async def member_overview(x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return account_service.admin_overview()
+
+
+@router.get("/members")
+async def list_members(
+    query: str = "", status: str = "", page: int = 1, page_size: int = 20,
+    x_admin_token: str | None = Header(default=None),
+) -> dict:
+    require_admin(x_admin_token)
+    return account_service.admin_users(query=query, status=status, page=max(1, page), page_size=min(max(1, page_size), 100))
+
+
+@router.get("/members/expiring")
+async def expiring_members(x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return account_service.expiring_users()
+
+
+@router.get("/members/exchange-rules")
+async def get_member_exchange_rules(x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return {"rules": account_service.rules()}
+
+
+@router.put("/members/exchange-rules")
+async def update_member_exchange_rules(payload: MemberExchangeRulesUpdate, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        return {"rules": account_service.update_rules([item.model_dump() for item in payload.rules])}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/members/{user_id}")
+async def member_detail(user_id: str, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        return account_service.admin_detail(user_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="会员不存在") from exc
+
+
+@router.put("/members/{user_id}")
+async def update_member(user_id: str, payload: MemberStatusUpdate, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        return account_service.admin_update_member(user_id, payload.status, payload.expires_at, payload.note)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/members/{user_id}/points")
+async def adjust_member_points(user_id: str, payload: MemberPointsAdjust, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        return account_service.admin_adjust_points(user_id, payload.delta, payload.note)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/members/{user_id}/benefits")
+async def adjust_member_benefits(user_id: str, payload: MemberBenefitAdjust, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        account_service.admin_adjust_benefit(user_id, payload.feature, payload.units, payload.note)
+        return account_service.admin_detail(user_id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 
 
 @router.get("/agent/settings", response_model=AdminAgentSettings)
