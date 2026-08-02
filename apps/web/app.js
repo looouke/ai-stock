@@ -333,7 +333,13 @@
   function initAuthPages() {
     const registerForm = document.getElementById("registerForm");
     const loginForm = document.getElementById("loginForm");
-    const next = new URLSearchParams(window.location.search).get("next") || "./stock.html";
+    const requestedNext = new URLSearchParams(window.location.search).get("next") || "";
+    const next = requestedNext && !/(^|\/)(login|register)\.html/i.test(requestedNext) && !/^[a-z][a-z\d+.-]*:/i.test(requestedNext)
+      ? requestedNext
+      : "./member.html";
+    if (registerForm || loginForm) {
+      authRequest("/me").then(() => { window.location.replace(next); }).catch(() => {});
+    }
     registerForm?.addEventListener("submit", async (event) => {
       event.preventDefault();
       const email = document.getElementById("registerEmail")?.value.trim() || "";
