@@ -377,6 +377,27 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .member-switch input:checked + span { background: var(--teal); }
 .member-switch input:checked + span::after { transform: translateX(14px); }
 .member-exchange-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+.stock-job-toolbar { grid-template-columns: 170px auto; justify-content: start; margin-top: 18px; }
+.stock-job-toolbar button { min-height: 42px; }
+.stock-job-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.stock-job-table { width: 100%; min-width: 980px; border-collapse: collapse; font-size: 13px; }
+.stock-job-table th { padding: 12px 14px; background: #f4f8f8; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 900; text-align: left; white-space: nowrap; }
+.stock-job-table td { padding: 12px 14px; border-bottom: 1px solid #e8eeee; vertical-align: middle; color: #344150; }
+.stock-job-table tbody tr:last-child td { border-bottom: 0; }
+.stock-job-table tbody tr:hover { background: #f8fbfb; }
+.stock-job-table strong { display: block; color: #172c35; font-size: 14px; }
+.stock-job-table small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.stock-job-table time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stock-job-status { display: inline-flex; min-width: 50px; justify-content: center; padding: 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 900; }
+.stock-job-status-queued, .stock-job-status-running { background: #eaf1fb; color: #2557a7; }
+.stock-job-status-completed { background: #e6f5ee; color: #17724b; }
+.stock-job-status-needs_review { background: #fff5e6; color: #9a650f; }
+.stock-job-status-failed { background: #fff0ed; color: #ac432c; }
+.stock-job-error { max-width: 300px; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.stock-job-actions { display: flex; gap: 6px; white-space: nowrap; }
+.stock-job-actions button { min-height: 32px; border: 1px solid #cfe1df; border-radius: 6px; padding: 0 9px; background: #f8fbfb; color: var(--teal-dark); font-size: 12px; font-weight: 900; cursor: pointer; }
+.stock-job-actions .stock-job-delete { border-color: #efc2b9; background: #fff7f5; color: var(--red); }
+.stock-job-empty { padding: 28px !important; color: var(--muted) !important; text-align: center; }
 .admin-check { display: grid; place-items: center; min-height: 42px; }
 .admin-select-all { min-height: auto; cursor: pointer; }
 .admin-check input { width: 18px; height: 18px; accent-color: var(--teal); }
@@ -519,6 +540,7 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
   .member-exchange-head { display: none; }
   .member-exchange-row { grid-template-columns: 1fr auto; gap: 10px; padding: 14px; }
   .member-exchange-row label:not(.member-switch) { grid-column: span 1; }
+  .stock-job-toolbar { grid-template-columns: 1fr; }
   .admin-news-meta, .admin-row-actions { grid-column: 2; }
   .admin-row-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .member-service-section { grid-template-columns: 1fr; }

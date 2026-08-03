@@ -1009,13 +1009,10 @@
     const badge = $("#adminStockJobsStatus");
     if (!list) return;
     try {
-      const data = await request("/stock-jobs");
-      list.innerHTML = (data.items || []).map((item) => `
-        <article class="admin-news-row">
-          <div><strong>${escapeHtml(item.stock_name || item.stock_code)}</strong><p>${escapeHtml(item.user || "-")}｜${escapeHtml(item.created_at || "-")}</p></div>
-          <div class="admin-news-meta"><span class="admin-status ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span><span>${escapeHtml(item.error || "正常")}</span></div>
-          <div class="admin-row-actions"><button type="button" data-stock-job-detail="${escapeHtml(item.job_id)}">查看</button><button type="button" data-stock-job-retry="${escapeHtml(item.job_id)}">重试</button><button class="danger-button" type="button" data-stock-job-delete="${escapeHtml(item.job_id)}">删除</button></div>
-        </article>`).join("") || '<p class="muted-text">暂无用户个股请求。</p>';
+      const status = $("#adminStockJobStatusFilter")?.value || "";
+      const data = await request(`/stock-jobs${status ? `?status=${encodeURIComponent(status)}` : ""}`);
+      const labels = { queued: "排队中", running: "分析中", completed: "已完成", needs_review: "需复核", failed: "失败" };
+      list.innerHTML = (data.items || []).map((item) => `<tr><td><strong>${escapeHtml(item.stock_name || item.stock_code || "--")}</strong><small>${escapeHtml(item.stock_code || "--")}</small></td><td>${escapeHtml(item.user || "--")}</td><td><span class="stock-job-status stock-job-status-${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || item.status || "--")}</span></td><td><time>${escapeHtml(String(item.created_at || "--").replace("T", " ").slice(0, 16))}</time></td><td class="stock-job-error" title="${escapeHtml(item.error || "无异常")}">${escapeHtml(item.error || "--")}</td><td><div class="stock-job-actions"><button type="button" data-stock-job-detail="${escapeHtml(item.job_id)}">查看</button><button type="button" data-stock-job-retry="${escapeHtml(item.job_id)}">重试</button><button class="stock-job-delete" type="button" data-stock-job-delete="${escapeHtml(item.job_id)}">删除</button></div></td></tr>`).join("") || '<tr><td colspan="6" class="stock-job-empty">暂无符合条件的个股请求。</td></tr>';
       if (badge) badge.textContent = `共 ${data.count || 0} 条`;
       list.querySelectorAll("[data-stock-job-detail]").forEach((button) => button.addEventListener("click", async () => {
         const detail = await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobDetail)}`);
@@ -1035,7 +1032,7 @@
         await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobDelete)}`, { method: "DELETE" });
         await loadStockJobs();
       }));
-    } catch (error) { if (badge) badge.textContent = "读取失败"; }
+    } catch (error) { if (badge) badge.textContent = "读取失败"; list.innerHTML = `<tr><td colspan="6" class="stock-job-empty">${escapeHtml(memberError(error))}</td></tr>`; }
   }
 
   function ensureMarketSchedulerToggle() {
@@ -1373,6 +1370,7 @@
     $("#memberStatusFilter")?.addEventListener("change", loadMemberOperations);
     $("#memberSearch")?.addEventListener("keydown", (event) => { if (event.key === "Enter") loadMemberOperations(); });
     $("#memberSaveRules")?.addEventListener("click", saveMemberRules);
+    $("#adminStockJobStatusFilter")?.addEventListener("change", loadStockJobs);
     $("#adminCalendarEventStatusFilter")?.addEventListener("change", loadEvents);
     $("#adminCalendarEventDate")?.addEventListener("change", loadEvents);
     $("#adminCalendarQuery")?.addEventListener("keydown", (event) => {
