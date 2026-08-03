@@ -1074,12 +1074,15 @@
     if ($("#marketChartCacheSeconds")) $("#marketChartCacheSeconds").value = settings.cache_seconds || 300;
     if ($("#marketChartIntradayCacheSeconds")) $("#marketChartIntradayCacheSeconds").value = settings.intraday_cache_seconds || 60;
     if ($("#marketChartTushareToken")) $("#marketChartTushareToken").value = "";
+    if ($("#stockPublicFallbackEnabled")) $("#stockPublicFallbackEnabled").checked = settings.stock_public_fallback_enabled !== false;
     const hint = $("#marketChartProviderHint");
     if (hint) {
       hint.textContent = settings.provider === "tushare"
         ? (settings.tushare_configured ? "Tushare Pro Token 已配置。留空保存不会覆盖现有 Token。" : "尚未配置 Tushare Pro Token；切换后图表将无法读取。")
         : (settings.tushare_configured ? "Tushare Pro Token 已配置，可随时切换供应商。" : "默认使用东方财富公开行情；需要时可填写 Token 后切换至 Tushare Pro。 ");
     }
+    const modules = $("#stockDataModuleStatus");
+    if (modules) modules.innerHTML = Object.entries(settings.stock_data_modules || {}).map(([name, status]) => `<span class="${status === "已配置" ? "available" : "unavailable"}">${escapeHtml(name)} ${escapeHtml(status)}</span>`).join("");
   }
 
   async function loadMarketChartSettings() {
@@ -1104,7 +1107,8 @@
           provider: $("#marketChartProvider")?.value || "eastmoney",
           cache_seconds: numberValue("#marketChartCacheSeconds", 300),
           intraday_cache_seconds: numberValue("#marketChartIntradayCacheSeconds", 60),
-          tushare_token: $("#marketChartTushareToken")?.value.trim() || null
+          tushare_token: $("#marketChartTushareToken")?.value.trim() || null,
+          stock_public_fallback_enabled: $("#stockPublicFallbackEnabled")?.checked !== false
         })
       });
       renderMarketChartSettings(settings);

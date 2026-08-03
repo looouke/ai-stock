@@ -352,6 +352,42 @@ def extract_json_object(text):
         return {"market_open": False, **fields}
     return {}
 
+
+def is_direct_source_url(value):
+    """Reject search/result pages while accepting direct public evidence URLs."""
+    try:
+        parsed = urllib.parse.urlparse(str(value or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    host = parsed.netloc.lower()
+    path = parsed.path.lower()
+    blocked = ("google.", "bing.", "baidu.com/s", "so.com/s", "sogou.com/web", "tavily.com/search")
+    return not any(token in f"{host}{path}" for token in blocked)
+
+
+def normalize_report_sources(data):
+    """Preserve common source aliases from model output without inventing evidence."""
+    raw_sources = data.get("sources") or data.get("references") or data.get("citations") or []
+    if not isinstance(raw_sources, list):
+        return []
+    sources, seen = [], set()
+    for item in raw_sources:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or item.get("source_url") or item.get("link") or "").strip()
+        if not is_direct_source_url(url) or url in seen:
+            continue
+        seen.add(url)
+        sources.append({
+            "title": safe_text(item.get("title") or item.get("name") or "公开信息", 180),
+            "source_name": safe_text(item.get("source_name") or item.get("source") or item.get("publisher") or "公开来源", 80),
+            "url": url,
+            "published_at": safe_text(item.get("published_at") or item.get("date") or item.get("time") or "", 48),
+        })
+    return sources
+
 def request_instructions(req):
     instructions = []
     for value in req.get("instructions") or []:
@@ -1149,6 +1185,7 @@ def handle_stock_report_generate(req):
     instructions = "\n".join(str(item) for item in instructions if str(item).strip()) if isinstance(instructions, list) else str(instructions)
     tools = ", ".join(str(item) for item in (req.get("tools") or []) if str(item).strip()) or "由智能体自行选择合适技能"
     schema = req.get("output_schema") or {}
+    verified_data = input_value(req, "verified_data", {})
     prompt = f"""你是 A 股个股研究智能体。分析股票 {stock_name}（{stock_code}）。
 
 管理员任务提示词：
@@ -1156,9 +1193,14 @@ def handle_stock_report_generate(req):
 
 允许调用的技能：{tools}
 
-优先使用交易所公告、巨潮资讯、公司正式披露、财报和可信财经媒体；社区舆情只能低权重补充。不得编造股价、财务数据、公告、来源或发布时间。最多进行 4 次工具调用。至少给出两条可直接访问的来源 URL，禁止使用搜索结果页。
+已验证的结构化数据（只能如实引用，字段 unavailable 时不得补造）：
+{json.dumps(verified_data, ensure_ascii=False)}
 
-输出必须包含公司动态与公告、新闻与产业线索、财务或经营观察、风险因素等章节。不得给出确定性收益承诺或直接买卖指令。
+工作顺序：先取得证据，再形成判断。优先使用交易所公告、巨潮资讯、公司正式披露、财报和可信财经媒体；社区舆情只能低权重补充。先确保至少两条直接证据页面 URL，再撰写报告。不得编造股价、财务数据、公告、来源或发布时间。
+
+最多进行 6 次研究或检索调用；读取技能说明不计入该次数。来源 URL 必须为文章、公告详情或 PDF 页面，禁止使用搜索结果页。若仅获得两条来源但信息不足，可输出简版风险观察；若不足两条来源，输出 sources 和明确的 source_insufficient 状态，不得伪造完整报告。
+
+输出章节按以下顺序组织：核心结论、消息与公司事件、基本面与估值、技术面与量价、资金与筹码、机构预期与行业比较、催化剂与风险、待验证事项。每项判断要区分“事实数据”“AI 判断”“待验证事项”，并在 evidence_refs 填写对应来源标题。未接入的基本面、资金、机构评级数据必须明确写“数据暂未接入”，不能用新闻推断数值。不得给出确定性收益承诺或直接买卖指令。
 
 为保证接口稳定：summary 不超过 360 个汉字；sections 最多 5 项且每项 body 不超过 420 个汉字；sources 返回 2 至 5 项；risk_factors 最多 5 项；整个响应不超过 6000 个字符。仅输出可由 json.loads 解析的 JSON 对象，不要 Markdown、代码围栏或额外解释。输出契约：
 {json.dumps(schema, ensure_ascii=False)}"""
@@ -1168,6 +1210,9 @@ def handle_stock_report_generate(req):
         tools=req.get("tools"),
     )
     if isinstance(ai_data, dict) and ai_data:
+        ai_data["sources"] = normalize_report_sources(ai_data)
+        if len(ai_data["sources"]) < 2:
+            ai_data["status"] = "source_insufficient"
         ai_data.setdefault("title", f"{stock_name}（{stock_code}）个股 AI 分析报告")
         ai_data.setdefault("generated_at", now_str())
         ai_data.setdefault("analysis_mode", "agent_prompt")

@@ -370,6 +370,143 @@
     });
   }
 
+  let activeStockChartPeriod = "day";
+  let activeStockCode = "";
+  let activeStockTechnical = null;
+
+  function formatStockNumber(value, suffix = "") {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return "--";
+    return `${number.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}${suffix}`;
+  }
+
+  function formatStockAmount(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number <= 0) return "--";
+    if (number >= 100000000) return `${(number / 100000000).toFixed(2)} 亿`;
+    if (number >= 10000) return `${(number / 10000).toFixed(2)} 万`;
+    return formatStockNumber(number);
+  }
+
+  function resizeCanvas(canvas) {
+    if (!canvas) return null;
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+    const context = canvas.getContext("2d");
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return { context, width: canvas.clientWidth, height: canvas.clientHeight };
+  }
+
+  function drawStockChart(technical) {
+    const canvas = document.getElementById("stockChartCanvas");
+    const status = document.getElementById("stockChartStatus");
+    const setup = resizeCanvas(canvas);
+    if (!setup) return;
+    const { context, width, height } = setup;
+    context.clearRect(0, 0, width, height);
+    const candles = technical?.available && Array.isArray(technical.candles) ? technical.candles : [];
+    if (candles.length < 2) {
+      if (status) status.textContent = technical?.reason || "日 K 数据暂未接入";
+      context.fillStyle = "#6d7884"; context.font = "14px sans-serif"; context.fillText("真实行情数据暂不可用", 22, 34);
+      return;
+    }
+    if (status) status.textContent = `${technical.data_as_of || "--"}｜${technical.provider || "公开行情"}｜日 K`;
+    const priceValues = candles.flatMap((item) => [Number(item.high), Number(item.low)]).filter(Number.isFinite);
+    const min = Math.min(...priceValues); const max = Math.max(...priceValues); const range = max - min || 1;
+    const left = 44; const right = 12; const top = 14; const bottom = 44; const chartWidth = width - left - right; const chartHeight = height - top - bottom;
+    context.strokeStyle = "#e4eaeb"; context.lineWidth = 1;
+    for (let index = 0; index < 4; index += 1) { const y = top + chartHeight * index / 3; context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y); context.stroke(); }
+    const xFor = (index) => left + (index + 0.5) * chartWidth / candles.length;
+    const yFor = (value) => top + (max - value) / range * chartHeight;
+    const bodyWidth = Math.max(2, Math.min(8, chartWidth / candles.length * 0.62));
+    candles.forEach((item, index) => {
+      const open = Number(item.open); const close = Number(item.close); const high = Number(item.high); const low = Number(item.low);
+      const x = xFor(index); const color = close >= open ? "#d45959" : "#279487";
+      context.strokeStyle = color; context.fillStyle = color; context.beginPath(); context.moveTo(x, yFor(high)); context.lineTo(x, yFor(low)); context.stroke();
+      const y = yFor(Math.max(open, close)); const bodyHeight = Math.max(1, Math.abs(yFor(open) - yFor(close))); context.fillRect(x - bodyWidth / 2, y, bodyWidth, bodyHeight);
+    });
+    const ma = technical.ma || {};
+    [["5", "#189a8d"], ["10", "#d18d27"], ["20", "#516faa"]].forEach(([period, color]) => {
+      const points = candles.map((item, index) => {
+        if (index + 1 < Number(period)) return null;
+        const values = candles.slice(index + 1 - Number(period), index + 1).map((entry) => Number(entry.close));
+        return values.reduce((sum, value) => sum + value, 0) / values.length;
+      });
+      context.strokeStyle = color; context.lineWidth = 1.25; context.beginPath();
+      points.forEach((value, index) => { if (!Number.isFinite(value)) return; const x = xFor(index); const y = yFor(value); if (index === Number(period) - 1) context.moveTo(x, y); else context.lineTo(x, y); }); context.stroke();
+    });
+    context.fillStyle = "#687581"; context.font = "11px sans-serif"; context.fillText(max.toFixed(2), 3, top + 4); context.fillText(min.toFixed(2), 3, top + chartHeight);
+    const maText = document.getElementById("stockMaText"); const macdText = document.getElementById("stockMacdText"); const rsiText = document.getElementById("stockRsiText");
+    if (maText) maText.textContent = `MA5 ${ma["5"] ?? "--"} / MA10 ${ma["10"] ?? "--"} / MA20 ${ma["20"] ?? "--"}`;
+    if (macdText) macdText.textContent = `MACD DIF ${technical.macd?.dif ?? "--"} DEA ${technical.macd?.dea ?? "--"}`;
+    if (rsiText) rsiText.textContent = `RSI6 ${technical.rsi?.rsi6 ?? "--"} / RSI12 ${technical.rsi?.rsi12 ?? "--"}`;
+  }
+
+  function drawStockIntraday(chart) {
+    const canvas = document.getElementById("stockChartCanvas"); const status = document.getElementById("stockChartStatus"); const setup = resizeCanvas(canvas); if (!setup) return;
+    const { context, width, height } = setup; context.clearRect(0, 0, width, height);
+    const points = chart?.available && Array.isArray(chart.points) ? chart.points : [];
+    if (points.length < 2) { if (status) status.textContent = chart?.reason || "分时数据暂不可用"; context.fillStyle = "#6d7884"; context.font = "14px sans-serif"; context.fillText("真实分时数据暂不可用", 22, 34); return; }
+    if (status) status.textContent = `${chart.data_as_of || "--"}｜${chart.provider || "公开行情"}｜分时`;
+    const values = points.map((item) => Number(item.price)).filter(Number.isFinite); const min = Math.min(...values); const max = Math.max(...values); const range = max - min || 1;
+    const left = 44; const right = 12; const top = 14; const bottom = 32; const chartWidth = width - left - right; const chartHeight = height - top - bottom;
+    context.strokeStyle = "#e4eaeb"; for (let index = 0; index < 4; index += 1) { const y = top + chartHeight * index / 3; context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y); context.stroke(); }
+    context.strokeStyle = "#189a8d"; context.lineWidth = 1.5; context.beginPath(); points.forEach((item, index) => { const x = left + index * chartWidth / (points.length - 1); const y = top + (max - Number(item.price)) / range * chartHeight; if (!index) context.moveTo(x, y); else context.lineTo(x, y); }); context.stroke();
+    context.fillStyle = "#687581"; context.font = "11px sans-serif"; context.fillText(max.toFixed(2), 3, top + 4); context.fillText(min.toFixed(2), 3, top + chartHeight); context.fillText(points[0].time || "", left, height - 8); context.fillText(points.at(-1)?.time || "", width - right - 34, height - 8);
+  }
+
+  async function loadStockChart(period) {
+    if (!activeStockCode) return;
+    activeStockChartPeriod = period;
+    document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.classList.toggle("active", button.dataset.stockChartPeriod === period));
+    if (period === "day") { drawStockChart(activeStockTechnical); return; }
+    try { drawStockIntraday(await fetchJson(`${STOCK_ANALYSIS_API_BASE}/data/${encodeURIComponent(activeStockCode)}?period=intraday`)); }
+    catch (error) { drawStockIntraday({ available: false, reason: "分时数据暂不可用，请稍后刷新。" }); }
+  }
+
+  function renderResearchScores(scores) {
+    const canvas = document.getElementById("stockRadarCanvas"); const score = document.getElementById("researchHealthScore"); const hint = document.getElementById("researchScoreHint"); const list = document.getElementById("researchDimensionList");
+    const dimensions = Array.isArray(scores?.dimensions) ? scores.dimensions : [];
+    if (score) score.textContent = scores?.available ? `${scores.score}/100` : "暂不评分";
+    if (hint) hint.textContent = scores?.available ? `数据覆盖度 ${scores.coverage_percent || 0}%｜${scores.as_of || "--"}` : (scores?.reason || "等待真实数据接入后评分。");
+    if (list) list.innerHTML = dimensions.length ? dimensions.map((item) => `<span><b>${escapeHtml(item.label || item.key || "维度")}</b>${escapeHtml(String(item.score ?? "--"))}</span>`).join("") : "<span>基本面 待接入</span><span>技术面 可用</span><span>资金面 待接入</span><span>估值 待接入</span><span>事件 垂直研究</span><span>风险 待接入</span>";
+    const setup = resizeCanvas(canvas); if (!setup) return; const { context, width, height } = setup; context.clearRect(0, 0, width, height);
+    if (!scores?.available || dimensions.length < 3) return;
+    const centerX = width / 2; const centerY = height / 2; const radius = Math.min(width, height) * 0.32; const angle = Math.PI * 2 / dimensions.length;
+    context.strokeStyle = "#dce7e6"; context.fillStyle = "#60717a"; context.font = "12px sans-serif";
+    for (let ring = 1; ring <= 4; ring += 1) { context.beginPath(); dimensions.forEach((_, index) => { const a = -Math.PI / 2 + index * angle; const x = centerX + Math.cos(a) * radius * ring / 4; const y = centerY + Math.sin(a) * radius * ring / 4; if (!index) context.moveTo(x, y); else context.lineTo(x, y); }); context.closePath(); context.stroke(); }
+    context.beginPath(); dimensions.forEach((item, index) => { const a = -Math.PI / 2 + index * angle; const value = Math.max(0, Math.min(100, Number(item.score) || 0)); const x = centerX + Math.cos(a) * radius * value / 100; const y = centerY + Math.sin(a) * radius * value / 100; if (!index) context.moveTo(x, y); else context.lineTo(x, y); }); context.closePath(); context.fillStyle = "rgba(24, 154, 141, .22)"; context.fill(); context.strokeStyle = "#189a8d"; context.stroke();
+  }
+
+  function renderStockEvents(items) {
+    const timeline = document.getElementById("stockEventTimeline"); if (!timeline) return;
+    timeline.innerHTML = Array.isArray(items) && items.length ? items.map((item) => `<article class="stock-event ${escapeHtml(item.type || "watch")}"><time>${escapeHtml(item.date || "待定")}</time><div><h4>${escapeHtml(item.title || "观察事项")}</h4><p>${escapeHtml(item.summary || "")}</p></div></article>`).join("") : '<p class="muted-text">暂无经过来源核验的公司事件。</p>';
+  }
+
+  function renderStockObservationCalendar(items) {
+    const target = document.getElementById("stockObservationCalendar"); if (!target) return;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const end = new Date(today); end.setDate(end.getDate() + 30);
+    const upcoming = (Array.isArray(items) ? items : []).filter((item) => {
+      const date = new Date(`${item.date || ""}T00:00:00`);
+      return !Number.isNaN(date.getTime()) && date >= today && date <= end;
+    }).slice(0, 8);
+    target.innerHTML = upcoming.length ? upcoming.map((item) => `<article><time>${escapeHtml(item.date)}</time><span>${escapeHtml(item.type === "disclosure" ? "信息披露" : item.type === "positive" ? "正向催化" : item.type === "negative" ? "风险观察" : "待验证")}</span><strong>${escapeHtml(item.title || "观察事项")}</strong></article>`).join("") : '<p class="muted-text">暂无已核验的未来 30 天公司事件；待后续公告和授权事件数据接入。</p>';
+  }
+
+  function renderCatalysts(items) {
+    const target = document.getElementById("stockCatalystTable"); if (!target) return;
+    target.innerHTML = Array.isArray(items) && items.length ? items.map((item) => `<article class="catalyst-item ${escapeHtml(item.direction || "watch")}"><span>${escapeHtml(item.direction === "positive" ? "正向催化" : item.direction === "negative" ? "风险因素" : "待验证")}</span><h4>${escapeHtml(item.title || "研究线索")}</h4><p>${escapeHtml(item.date || "待定")}｜可信度 ${escapeHtml(item.confidence || "low")}</p>${item.source_url ? `<a href="${escapeHtml(item.source_url)}" target="_blank" rel="noreferrer">查看来源</a>` : ""}</article>`).join("") : '<p class="muted-text">暂无催化剂与风险事项。</p>';
+  }
+
+  function renderDataModules(modules) {
+    const target = document.getElementById("dataModuleStatus"); if (!target) return;
+    const labels = { market: "行情", technical: "技术", fundamentals: "基本面", capital_flow: "资金", institutional: "机构评级", events: "事件" };
+    target.innerHTML = Object.entries(labels).map(([key, label]) => `<span class="${modules?.[key] === "available" ? "available" : "unavailable"}">${label} ${modules?.[key] === "available" ? "已接入" : modules?.[key] === "agent" ? "AI整理" : "待接入"}</span>`).join("");
+  }
+
   function renderStockReport(report) {
     const stock = report.stock || {};
     document.getElementById("reportTitle")?.replaceChildren(document.createTextNode(report.title || `${stock.stock_name || stock.stock_code || "个股"} 分析报告`));
@@ -379,6 +516,15 @@
     if (summary) summary.textContent = report.summary || "暂无摘要。";
     const status = document.getElementById("statusBadge");
     if (status) status.textContent = "已生成";
+    const snapshot = report.market_snapshot || {};
+    const lastPrice = document.getElementById("lastPrice"); const changePct = document.getElementById("changePct"); const turnover = document.getElementById("turnoverAmount"); const coverage = document.getElementById("coveragePercent");
+    if (lastPrice) lastPrice.textContent = snapshot.available ? formatStockNumber(snapshot.last_price) : "--";
+    if (changePct) { changePct.textContent = snapshot.available ? formatStockNumber(snapshot.change_percent, "%") : "--"; changePct.classList.toggle("down", Number(snapshot.change_percent) < 0); changePct.classList.toggle("up", Number(snapshot.change_percent) > 0); }
+    if (turnover) turnover.textContent = snapshot.available ? formatStockAmount(snapshot.turnover_amount) : "--";
+    if (coverage) coverage.textContent = `${report.scores?.coverage_percent ?? 0}%`;
+    activeStockCode = String(stock.stock_code || ""); activeStockTechnical = report.technical || null; activeStockChartPeriod = "day";
+    document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.classList.toggle("active", button.dataset.stockChartPeriod === "day"));
+    drawStockChart(report.technical); renderResearchScores(report.scores); renderDataModules(report.data_modules); renderStockEvents(report.event_timeline); renderStockObservationCalendar(report.event_timeline); renderCatalysts(report.catalysts);
     const cards = document.querySelector("#report .report-grid");
     if (cards) cards.innerHTML = (report.sections || []).map((section) => `<article class="report-card"><h3>${escapeHtml(section.title)}</h3><p>${escapeHtml(section.body)}</p></article>`).join("");
     const personalized = document.getElementById("personalizedText");
@@ -461,6 +607,7 @@
     }
     const requested = new URLSearchParams(window.location.search).get("stock");
     if (requested) document.getElementById("stockCode").value = requested;
+    document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.addEventListener("click", () => loadStockChart(button.dataset.stockChartPeriod || "day")));
     await loadStockHistory();
     form.addEventListener("submit", async (event) => {
       event.preventDefault();

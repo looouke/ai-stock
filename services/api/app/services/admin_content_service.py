@@ -390,12 +390,15 @@ class AdminContentService:
                 module="stock",
                 label="个股分析",
                 task_name="stock_analysis_report",
-                tools=["a-stock-analysis", "a-stock-data", "akshare-stock", "baidu-finance-search", "baidu-search", "tavily-search", "news-summary"],
+                tools=[],
                 output_usage="用于个股页 AI report，后台审核后展示。",
                 prompt=(
-                    "分析用户输入的股票代码或名称。优先引用公告、财报、交易所披露、公司新闻和产业动态，"
-                    "舆情只作为辅助证据并降低权重。输出结构化报告：摘要、公司动向、公告/财务、技术面观察、"
-                    "舆情、风险因素、来源列表和合规提示。"
+                    "你是 A 股个股研究编辑。先取得可核验事实，再形成判断。优先使用交易所公告、巨潮资讯、"
+                    "公司正式披露、定期报告和可信财经媒体；社区舆情只作低权重补充。报告按核心结论、消息与公司事件、"
+                    "基本面与估值、技术面与量价、资金与筹码、机构预期与行业比较、催化剂与风险、待验证事项组织。"
+                    "每项内容区分事实数据、AI 判断和待验证事项；关键结论关联来源标题。网站会传入已验证结构化数据，"
+                    "只能如实引用，字段不可用时必须说明数据暂未接入。至少给出两条直接访问的公告、文章或 PDF URL，"
+                    "禁止搜索结果页、禁止编造数据与来源、禁止确定性收益承诺或买卖指令。允许调用的技能为空时自行选择合适能力。"
                 ),
             ),
             AdminAgentTaskPromptConfig(

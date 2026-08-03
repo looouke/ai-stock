@@ -34,7 +34,7 @@ class MarketChartService:
         return str(secrets.get("tushare_token") or os.getenv("TUSHARE_TOKEN", "")).strip()
 
     def get_settings(self) -> dict[str, Any]:
-        default = {"provider": "eastmoney", "cache_seconds": 300, "intraday_cache_seconds": 60}
+        default = {"provider": "eastmoney", "cache_seconds": 300, "intraday_cache_seconds": 60, "stock_public_fallback_enabled": True}
         try:
             saved = json.loads(self._settings_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -42,11 +42,21 @@ class MarketChartService:
         provider = str(saved.get("provider") or default["provider"]).lower()
         cache_seconds = int(saved.get("cache_seconds") or default["cache_seconds"])
         intraday_cache_seconds = int(saved.get("intraday_cache_seconds") or default["intraday_cache_seconds"])
+        tushare_configured = bool(self._tushare_token())
+        stock_fallback = bool(saved.get("stock_public_fallback_enabled", True))
         return {
             "provider": provider if provider in self.PROVIDERS else default["provider"],
             "cache_seconds": max(30, min(cache_seconds, 3600)),
             "intraday_cache_seconds": max(15, min(intraday_cache_seconds, 600)),
-            "tushare_configured": bool(self._tushare_token()),
+            "tushare_configured": tushare_configured,
+            "stock_public_fallback_enabled": stock_fallback,
+            "stock_data_modules": {
+                "行情与技术": "已配置" if provider == "eastmoney" or tushare_configured or stock_fallback else "未配置",
+                "基本面与估值": "待接入",
+                "资金与筹码": "待接入",
+                "机构评级": "待接入",
+                "事件日历": "由智能体整理",
+            },
         }
 
     def update_settings(
@@ -55,6 +65,7 @@ class MarketChartService:
         cache_seconds: int,
         intraday_cache_seconds: int = 60,
         tushare_token: str | None = None,
+        stock_public_fallback_enabled: bool = True,
     ) -> dict[str, Any]:
         provider = provider.lower().strip()
         if provider not in self.PROVIDERS:
@@ -63,6 +74,7 @@ class MarketChartService:
             "provider": provider,
             "cache_seconds": max(30, min(int(cache_seconds), 3600)),
             "intraday_cache_seconds": max(15, min(int(intraday_cache_seconds), 600)),
+            "stock_public_fallback_enabled": bool(stock_public_fallback_enabled),
         }
         self._settings_path.parent.mkdir(parents=True, exist_ok=True)
         self._settings_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

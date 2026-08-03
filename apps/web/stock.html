@@ -73,26 +73,54 @@
           <span id="statusBadge" class="status-badge">等待查询</span>
         </div>
 
-        <div class="market-board">
+        <div class="market-board stock-market-board">
           <div class="metric"><span>现价</span><strong id="lastPrice">--</strong></div>
           <div class="metric"><span>涨跌幅</span><strong id="changePct">--</strong></div>
-          <div class="metric"><span>成交额</span><strong>--</strong></div>
-          <div class="metric"><span>PE-TTM</span><strong>--</strong></div>
+          <div class="metric"><span>成交额</span><strong id="turnoverAmount">--</strong></div>
+          <div class="metric"><span>数据覆盖度</span><strong id="coveragePercent">--</strong></div>
         </div>
 
-        <div class="visual-row">
-          <div class="chart-panel" aria-label="价格走势示意图">
-            <div class="chart-bars">
-              <span style="height:42%"></span><span style="height:55%"></span><span style="height:48%"></span><span style="height:64%"></span><span style="height:59%"></span><span style="height:71%"></span><span style="height:66%"></span><span style="height:52%"></span><span style="height:46%"></span><span style="height:39%"></span><span style="height:44%"></span><span style="height:57%"></span>
-            </div>
+        <div class="stock-workbench-row">
+          <div class="chart-panel stock-chart-panel" aria-label="真实个股日 K 图">
+            <div class="chart-toolbar"><div><h3>技术走势</h3><div class="stock-chart-tabs" role="tablist" aria-label="个股行情周期"><button type="button" class="active" data-stock-chart-period="day">日 K</button><button type="button" data-stock-chart-period="intraday">分时</button></div></div><span id="stockChartStatus" class="chart-status">等待真实行情数据</span></div>
+            <canvas id="stockChartCanvas" class="stock-chart-canvas" width="760" height="300"></canvas>
+            <div class="indicator-strip"><span id="stockMaText">MA：--</span><span id="stockMacdText">MACD：--</span><span id="stockRsiText">RSI：--</span></div>
           </div>
+          <div class="research-score-panel" aria-label="六维研究评分">
+            <div class="chart-toolbar"><div><p class="section-kicker">Research Health</p><h3>六维研究雷达</h3></div><strong id="researchHealthScore">暂不评分</strong></div>
+            <canvas id="stockRadarCanvas" class="stock-radar-canvas" width="360" height="260"></canvas>
+            <p id="researchScoreHint" class="helper-text">财务、资金和机构预期数据接入后，才会生成综合研究评分。</p>
+            <div id="researchDimensionList" class="research-dimension-list"></div>
+          </div>
+        </div>
+
+        <div class="visual-row stock-summary-row">
           <div class="summary-panel">
             <h3>核心摘要</h3>
             <p id="summaryText">尚未生成报告。</p>
           </div>
+          <div class="summary-panel data-module-panel">
+            <h3>数据模块状态</h3>
+            <div id="dataModuleStatus" class="data-module-status"></div>
+          </div>
         </div>
 
-        <div class="report-grid" aria-live="polite"></div>
+        <section class="stock-insight-section" aria-label="重要事件时间线">
+          <div class="section-head compact-section-head"><div><p class="section-kicker">Event Timeline</p><h3>重要事件与观察节点</h3></div></div>
+          <div id="stockEventTimeline" class="stock-event-timeline"><p class="muted-text">报告生成后展示已核验的公司事件、公告与观察节点。</p></div>
+        </section>
+
+        <section class="stock-insight-section" aria-label="未来三十天观察日历">
+          <div class="section-head compact-section-head"><div><p class="section-kicker">30-Day Watch</p><h3>未来 30 天观察日历</h3></div></div>
+          <div id="stockObservationCalendar" class="stock-observation-calendar"><p class="muted-text">报告会将已知的披露、解禁、分红、回购和待验证节点纳入观察。</p></div>
+        </section>
+
+        <section class="stock-insight-section" aria-label="催化剂与风险平衡">
+          <div class="section-head compact-section-head"><div><p class="section-kicker">Catalyst Balance</p><h3>催化剂与风险平衡表</h3></div></div>
+          <div id="stockCatalystTable" class="catalyst-grid"><p class="muted-text">仅展示带有来源或明确待验证标记的研究线索。</p></div>
+        </section>
+
+        <div class="report-grid stock-report-grid" aria-live="polite"></div>
 
         <div class="personal-note">
           <h3>个性化风险提示</h3>

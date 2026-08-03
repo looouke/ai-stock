@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.routers.auth import current_user
 from app.services.account_service import account_service
 from app.services import stock_analysis_service as stock_service_module
+from app.services.stock_data_service import stock_data_service
 
 router = APIRouter()
 
@@ -51,3 +52,9 @@ async def get_report(report_id: str, user: dict = Depends(current_user)) -> dict
 @router.get("/history")
 async def history(user: dict = Depends(current_user)) -> dict:
     return {"items": service().history(user["id"]), "quota": account_service.quota(user)}
+
+
+@router.get("/data/{stock_code}")
+async def stock_research_data(stock_code: str, period: str = Query("day", pattern="^(day|intraday)$"), user: dict = Depends(current_user)) -> dict:
+    """Return only verified market-derived data for progressive UI refreshes."""
+    return await stock_data_service.get_chart(stock_code, period)

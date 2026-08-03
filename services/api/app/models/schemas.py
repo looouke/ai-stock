@@ -239,6 +239,7 @@ class AdminMarketChartSettings(BaseModel):
     cache_seconds: int = Field(default=300, ge=30, le=3600)
     intraday_cache_seconds: int = Field(default=60, ge=15, le=600)
     tushare_token: str | None = Field(default=None, max_length=256)
+    stock_public_fallback_enabled: bool = True
 
 
 class AdminAIContentItem(BaseModel):

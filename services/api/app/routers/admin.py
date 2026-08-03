@@ -322,6 +322,7 @@ async def update_market_chart_settings(
             payload.cache_seconds,
             payload.intraday_cache_seconds,
             payload.tushare_token,
+            payload.stock_public_fallback_enabled,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

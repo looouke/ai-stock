@@ -12,6 +12,7 @@ from uuid import uuid4
 from app.agents.openclaw_client import OpenClawAgentClient
 from app.compliance.guard import DISCLAIMER, review_text
 from app.services.account_service import account_service
+from app.services.stock_data_service import stock_data_service
 
 
 class StockAnalysisService:
@@ -199,12 +200,21 @@ class StockAnalysisService:
         # Keep its queue responsive, but do not apply the shorter global
         # health-check timeout to a legitimate long-running analysis.
         client = OpenClawAgentClient(cfg.endpoint, api_key=cfg.api_key or None, timeout_seconds=max(float(cfg.timeout_seconds), 210))
+        research_data = await stock_data_service.get_research_data(base["stock_code"], base["stock_name"])
         data = await client.run_task(
             prompt_config.task_name if prompt_config else cfg.stock_analysis_task,
-            input_payload={"request_id": base["id"], "stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"], "requested_at": self._now().isoformat()},
+            input_payload={
+                "request_id": base["id"], "stock_code": base["stock_code"], "stock_name": base["stock_name"],
+                "market": base["market"], "requested_at": self._now().isoformat(), "verified_data": research_data,
+            },
             instructions=[prompt_config.prompt] if prompt_config and prompt_config.prompt else [],
             tools=prompt_config.tools if prompt_config else [],
-            output_schema={"title": "string", "summary": "string", "sections": [{"title": "string", "body": "string"}], "risk_factors": ["string"], "sources": [{"title": "string", "source_name": "string", "url": "https url", "published_at": "string"}], "generated_at": "ISO datetime", "compliance_note": "string"},
+            output_schema={
+                "title": "string", "summary": "string", "sections": [{"title": "string", "body": "string", "evidence_refs": ["source title"]}],
+                "risk_factors": ["string"], "event_timeline": [{"date": "YYYY-MM-DD|待定", "type": "positive|negative|disclosure|watch", "title": "string", "summary": "string", "source_url": "https url"}],
+                "catalysts": [{"direction": "positive|negative|watch", "title": "string", "date": "YYYY-MM-DD|待定", "confidence": "high|medium|low", "source_url": "https url"}],
+                "sources": [{"title": "string", "source_name": "string", "url": "https url", "published_at": "string"}], "generated_at": "ISO datetime", "compliance_note": "string",
+            },
         )
         raw = data.get("result") if isinstance(data.get("result"), dict) else data
         sections = [{"title": str(item.get("title") or "分析要点")[:80], "body": str(item.get("body") or "").strip()[:1800]} for item in raw.get("sections", []) if isinstance(item, dict) and str(item.get("body") or "").strip()]
@@ -222,7 +232,15 @@ class StockAnalysisService:
             raise ValueError("智能体未返回有效的报告章节。")
         if len(str(raw.get("summary") or "").strip()) < 20:
             raise ValueError("智能体未返回足够长度的报告摘要。")
-        return {"stock": {"stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"]}, "title": str(raw.get("title") or f"{base['stock_name']} 个股 AI 分析报告")[:160], "summary": str(raw.get("summary") or "")[:1200], "sections": sections, "risk_factors": [str(item)[:240] for item in raw.get("risk_factors", []) if str(item).strip()][:8], "sources": sources[:12], "generated_at": str(raw.get("generated_at") or self._now().isoformat()), "compliance_note": str(raw.get("compliance_note") or DISCLAIMER)}
+        events = [item for item in raw.get("event_timeline", []) if isinstance(item, dict)][:12]
+        catalysts = [item for item in raw.get("catalysts", []) if isinstance(item, dict)][:10]
+        return {
+            "stock": {"stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"]},
+            "title": str(raw.get("title") or f"{base['stock_name']} 个股 AI 分析报告")[:160], "summary": str(raw.get("summary") or "")[:1200],
+            "sections": sections, "risk_factors": [str(item)[:240] for item in raw.get("risk_factors", []) if str(item).strip()][:8],
+            "sources": sources[:12], "event_timeline": events, "catalysts": catalysts,
+            **research_data, "generated_at": str(raw.get("generated_at") or self._now().isoformat()), "compliance_note": str(raw.get("compliance_note") or DISCLAIMER),
+        }
 
     def _create_private_report(self, job_id: str) -> None:
         with self._lock:

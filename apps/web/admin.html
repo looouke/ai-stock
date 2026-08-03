@@ -370,8 +370,10 @@
                 Tushare Pro Token
                 <input id="marketChartTushareToken" type="password" autocomplete="new-password" placeholder="输入后保存；已配置时无需重复填写" />
               </label>
+              <label class="check-row"><input id="stockPublicFallbackEnabled" type="checkbox" checked /> 个股行情允许东方财富公开行情兜底</label>
             </div>
             <p id="marketChartProviderHint" class="helper-text"></p>
+            <div id="stockDataModuleStatus" class="data-module-status admin-data-modules" aria-label="个股数据模块状态"></div>
             <div class="admin-actions">
               <button id="adminSaveMarketChartSettings" type="button">保存行情配置</button>
               <button id="adminReloadMarketChartSettings" type="button">重新读取</button>
