@@ -258,6 +258,15 @@ class AccountService:
         with self._lock:
             self._conn.execute("INSERT INTO benefit_usage (user_id,usage_date,feature,used,bonus) VALUES (?,?,?,0,?) ON CONFLICT(user_id,usage_date,feature) DO UPDATE SET bonus=MAX(0,bonus+excluded.bonus)", (user_id, today, feature, units)); self._audit(user_id, f"benefit:{feature}", "", str(units), note); self._conn.commit()
 
+    def admin_delete_user(self, user_id: str) -> None:
+        with self._lock:
+            if not self._conn.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
+                raise KeyError(user_id)
+            for table in ("sessions", "quota_usage", "benefit_usage", "point_ledger", "member_audit"):
+                self._conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+            self._conn.execute("DELETE FROM users WHERE id=?", (user_id,))
+            self._conn.commit()
+
     def rules(self) -> list[dict[str, Any]]:
         with self._lock: return [dict(row) | {"enabled": bool(row["enabled"])} for row in self._conn.execute("SELECT * FROM exchange_rules ORDER BY feature").fetchall()]
 

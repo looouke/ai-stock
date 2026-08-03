@@ -308,6 +308,14 @@ class StockAnalysisService:
             self._conn.execute("DELETE FROM stock_jobs WHERE id = ?", (job_id,))
             self._conn.commit()
 
+    def delete_user_data(self, user_id: str) -> None:
+        """Remove private task and report records when an account is erased."""
+        with self._lock:
+            self._conn.execute("DELETE FROM stock_reports WHERE user_id = ?", (user_id,))
+            self._conn.execute("DELETE FROM stock_jobs WHERE user_id = ?", (user_id,))
+            self._conn.execute("DELETE FROM stock_bases WHERE id NOT IN (SELECT DISTINCT base_id FROM stock_jobs)")
+            self._conn.commit()
+
     def admin_update_payload(self, job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             row = self._conn.execute("SELECT base_id, status FROM stock_jobs WHERE id = ?", (job_id,)).fetchone()

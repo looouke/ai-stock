@@ -335,6 +335,8 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .member-inline-head strong { font-size: 14px; }
 .member-inline-head span { color: var(--muted); font-size: 13px; }
 .member-inline-head button { margin-left: auto; min-height: 30px; border: 0; background: transparent; color: var(--teal-dark); font-weight: 900; cursor: pointer; }
+.member-inline-head .member-delete-button { margin-left: auto; border: 1px solid #efc2b9; border-radius: 6px; padding: 0 9px; background: #fff7f5; color: var(--red); }
+.member-inline-head .member-delete-button + button { margin-left: 0; }
 .member-inline-loading { color: var(--muted); }
 .member-inline-history { margin-top: 16px; border-top: 1px solid var(--line); }
 .member-inline-history summary { padding: 12px 0 0; color: var(--teal-dark); font-size: 13px; font-weight: 900; cursor: pointer; }

@@ -117,6 +117,19 @@ async def adjust_member_benefits(user_id: str, payload: MemberBenefitAdjust, x_a
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.delete("/members/{user_id}")
+async def delete_member(user_id: str, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        service = stock_service_module.stock_analysis_service
+        if service:
+            service.delete_user_data(user_id)
+        account_service.admin_delete_user(user_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="会员不存在") from exc
+    return {"status": "ok", "user_id": user_id}
+
+
 
 @router.get("/agent/settings", response_model=AdminAgentSettings)
 async def get_agent_settings(
