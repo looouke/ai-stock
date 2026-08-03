@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>管理员后台 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260802-member-points-row-1" />
+    <link rel="stylesheet" href="./styles.css?v=20260803-member-exchange-1" />
   </head>
   <body>
     <header class="topbar">
@@ -499,9 +499,9 @@
           <section id="memberExchangeSettings" class="admin-panel muted-panel" data-admin-section="member">
             <p class="section-kicker">Points Exchange</p>
             <h2>积分兑换规则</h2>
-            <p class="section-note">规则变更即时影响前台兑换入口；兑换只增加当天对应服务次数。</p>
-            <div id="memberExchangeRuleList" class="admin-setting-grid"></div>
-            <div class="admin-actions"><button id="memberSaveRules" type="button">保存兑换规则</button></div>
+            <p class="section-note">仅影响前台积分兑换入口，兑换后增加当日对应服务次数。</p>
+            <div class="member-exchange-table" role="table" aria-label="积分兑换规则"><div class="member-exchange-head" role="row"><span>服务</span><span>启用</span><span>兑换积分</span><span>增加次数</span></div><div id="memberExchangeRuleList" role="rowgroup"></div></div>
+            <div class="member-exchange-actions"><button id="memberSaveRules" type="button">保存兑换规则</button></div>
           </section>
 
           <section id="auditSettings" class="admin-panel muted-panel" data-admin-section="system">
@@ -523,6 +523,6 @@
       </footer>
     </main>
 
-    <script src="./admin.js?v=20260802-member-points-row-1"></script>
+    <script src="./admin.js?v=20260803-member-exchange-1"></script>
   </body>
 </html>

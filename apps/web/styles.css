@@ -360,6 +360,21 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .member-detail-history p { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 10px; margin: 0; padding: 10px 0; border-bottom: 1px solid #edf1f1; color: #52616a; font-size: 13px; }
 .member-detail-history time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .member-detail-history strong { color: #344150; font-weight: 800; }
+.member-exchange-table { overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.member-exchange-head, .member-exchange-row { display: grid; grid-template-columns: minmax(150px, 1fr) 90px 150px 150px; align-items: center; gap: 16px; padding: 10px 16px; }
+.member-exchange-head { background: #f4f8f8; color: var(--muted); font-size: 12px; font-weight: 900; }
+.member-exchange-row { min-height: 60px; border-top: 1px solid #e8eeee; }
+.member-exchange-row strong { color: #172c35; font-size: 14px; }
+.member-exchange-row label:not(.member-switch) { position: relative; display: flex; align-items: center; }
+.member-exchange-row input[type="number"] { width: 100%; min-height: 36px; padding-right: 38px; }
+.member-exchange-row em { position: absolute; right: 12px; color: var(--muted); font-size: 12px; font-style: normal; }
+.member-switch { display: inline-flex; align-items: center; width: 34px; height: 20px; cursor: pointer; }
+.member-switch input { position: absolute; opacity: 0; }
+.member-switch span { position: relative; width: 34px; height: 20px; border-radius: 10px; background: #cbd5d6; transition: background 160ms ease; }
+.member-switch span::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform 160ms ease; }
+.member-switch input:checked + span { background: var(--teal); }
+.member-switch input:checked + span::after { transform: translateX(14px); }
+.member-exchange-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
 .admin-check { display: grid; place-items: center; min-height: 42px; }
 .admin-select-all { min-height: auto; cursor: pointer; }
 .admin-check input { width: 18px; height: 18px; accent-color: var(--teal); }
@@ -499,6 +514,9 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
   .member-expiry-editor { align-items: stretch; flex-wrap: wrap; }
   .member-expiry-editor label { flex: 1 1 180px; }
   .member-points-editor { grid-template-columns: 1fr; }
+  .member-exchange-head { display: none; }
+  .member-exchange-row { grid-template-columns: 1fr auto; gap: 10px; padding: 14px; }
+  .member-exchange-row label:not(.member-switch) { grid-column: span 1; }
   .admin-news-meta, .admin-row-actions { grid-column: 2; }
   .admin-row-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .member-service-section { grid-template-columns: 1fr; }

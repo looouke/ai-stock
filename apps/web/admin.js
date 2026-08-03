@@ -138,7 +138,7 @@
       if (summary) summary.textContent = `共 ${members.count || 0} 位会员`;
       list?.querySelectorAll("[data-member-detail]").forEach((button) => button.addEventListener("click", () => loadMemberDetail(button.dataset.memberDetail)));
       const ruleList = $("#memberExchangeRuleList");
-      if (ruleList) ruleList.innerHTML = (rules.rules || []).map((rule) => `<label> <input type="checkbox" data-member-rule-enabled="${escapeHtml(rule.feature)}" ${rule.enabled ? "checked" : ""} /> ${escapeHtml(memberFeatureLabel[rule.feature] || rule.feature)}<input data-member-rule-cost="${escapeHtml(rule.feature)}" type="number" min="1" value="${Number(rule.cost)}" />积分<input data-member-rule-units="${escapeHtml(rule.feature)}" type="number" min="1" value="${Number(rule.units)}" />次</label>`).join("");
+      if (ruleList) ruleList.innerHTML = (rules.rules || []).map((rule) => `<div class="member-exchange-row" role="row"><strong>${escapeHtml(memberFeatureLabel[rule.feature] || rule.feature)}</strong><label class="member-switch" title="启用或停用此兑换规则"><input type="checkbox" data-member-rule-enabled="${escapeHtml(rule.feature)}" ${rule.enabled ? "checked" : ""} /><span></span></label><label><input data-member-rule-cost="${escapeHtml(rule.feature)}" type="number" min="1" step="1" value="${Number(rule.cost)}" /><em>积分</em></label><label><input data-member-rule-units="${escapeHtml(rule.feature)}" type="number" min="1" step="1" value="${Number(rule.units)}" /><em>次</em></label></div>`).join("");
     } catch (error) { const list = $("#memberList"); if (list) list.innerHTML = `<tr><td colspan="6" class="member-empty">${escapeHtml(memberError(error))}</td></tr>`; }
   }
 
