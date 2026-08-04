@@ -64,7 +64,7 @@
         loadMarketChartSettings();
       }
     }
-    if (activeAdminView === "member") loadMemberOperations();
+    if (activeAdminView === "member") { loadMemberOperations(); loadMarketActivityHistory(); }
     if (updateHash) history.replaceState(null, "", `#${activeAdminView}`);
   }
 
@@ -140,6 +140,15 @@
       const ruleList = $("#memberExchangeRuleList");
       if (ruleList) ruleList.innerHTML = (rules.rules || []).map((rule) => `<div class="member-exchange-row" role="row"><strong>${escapeHtml(memberFeatureLabel[rule.feature] || rule.feature)}</strong><label class="member-switch" title="启用或停用此兑换规则"><input type="checkbox" data-member-rule-enabled="${escapeHtml(rule.feature)}" ${rule.enabled ? "checked" : ""} /><span></span></label><label><input data-member-rule-cost="${escapeHtml(rule.feature)}" type="number" min="1" step="1" value="${Number(rule.cost)}" /><em>积分</em></label><label><input data-member-rule-units="${escapeHtml(rule.feature)}" type="number" min="1" step="1" value="${Number(rule.units)}" /><em>次</em></label></div>`).join("");
     } catch (error) { const list = $("#memberList"); if (list) list.innerHTML = `<tr><td colspan="6" class="member-empty">${escapeHtml(memberError(error))}</td></tr>`; }
+  }
+
+  async function loadMarketActivityHistory() {
+    const target = $("#adminMarketActivityList");
+    if (!target) return;
+    try {
+      const data = await request("/market-activity/history?limit=12");
+      target.innerHTML = (data.items || []).map((item) => `<article><strong>${escapeHtml(item.target_date || "--")}</strong><span>${escapeHtml(item.status || "--")}</span><span>${escapeHtml(item.participants || 0)} 人参与</span><span>${item.outcome === "bull" ? "上涨" : item.outcome === "bear" ? "下跌" : item.outcome === "flat" ? "平盘" : "待结算"}</span><small>${escapeHtml(item.error || item.settled_at || "--")}</small></article>`).join("") || "<span>暂无竞猜轮次。</span>";
+    } catch (error) { target.textContent = memberError(error); }
   }
 
   async function loadMemberDetail(userId) {
@@ -1374,6 +1383,7 @@
     $("#memberStatusFilter")?.addEventListener("change", loadMemberOperations);
     $("#memberSearch")?.addEventListener("keydown", (event) => { if (event.key === "Enter") loadMemberOperations(); });
     $("#memberSaveRules")?.addEventListener("click", saveMemberRules);
+    $("#adminRefreshMarketActivity")?.addEventListener("click", loadMarketActivityHistory);
     $("#adminStockJobStatusFilter")?.addEventListener("change", loadStockJobs);
     $("#adminCalendarEventStatusFilter")?.addEventListener("change", loadEvents);
     $("#adminCalendarEventDate")?.addEventListener("change", loadEvents);

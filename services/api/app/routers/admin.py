@@ -32,6 +32,7 @@ from app.services.market_service import MarketReportService
 from app.services.market_chart_service import market_chart_service
 from app.services import stock_analysis_service as stock_service_module
 from app.services.account_service import account_service
+from app.services.market_guess_service import market_guess_service
 
 router = APIRouter()
 content_service = AdminContentService()
@@ -42,6 +43,12 @@ calendar_service.set_content_service(content_service)
 def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
     if x_admin_token not in {"dev-admin", "admin"}:
         raise HTTPException(status_code=401, detail="Admin permission required")
+
+
+@router.get("/market-activity/history")
+async def market_activity_history(limit: int = 12, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return market_guess_service.admin_history(limit)
 
 
 @router.get("/members/overview")

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>智研股票 AI 分析</title>
-    <link rel="stylesheet" href="./styles.css?v=20260804-account-menu-2" />
+    <link rel="stylesheet" href="./styles.css?v=20260804-market-activity-1" />
   </head>
   <body>
     <header class="topbar">
@@ -34,19 +34,21 @@
         </div>
         <div class="home-market-snapshot" aria-label="首页大盘摘要">
           <div class="guess-card-head">
-            <span id="nextRoundTarget">预测下一交易日收盘涨跌</span>
-            <strong id="guessParticipants">1,286 人参与</strong>
+            <span id="nextRoundTarget">正在读取下一期预测</span>
+            <strong id="guessParticipants">-- 人参与</strong>
           </div>
           <div class="guess-score-row" aria-label="用户积分与签到">
-            <span>我的积分 <strong id="userPoints">10</strong></span>
-            <button id="checkInButton" type="button">签到 +1</button>
+            <span>我的积分 <strong id="userPoints">--</strong></span>
+            <button id="checkInButton" type="button" disabled>登录后签到</button>
           </div>
-          <div id="streakRewardText" class="streak-policy">连续签到：3 天额外 +2，7 天额外 +5，30 天额外 +20</div>
-          <div class="guess-ratio-box" aria-label="看涨看跌比例">
-            <div id="bullRatioBar" class="guess-ratio-fill bull" role="button" tabindex="0" data-guess-direction="bull" style="width: 58%">看涨 58%</div>
-            <div id="bearRatioBar" class="guess-ratio-fill bear" role="button" tabindex="0" data-guess-direction="bear" style="width: 42%">看跌 42%</div>
+          <div id="streakRewardText" class="streak-policy">每日签到 +1；每连续满 7 天额外 +5。</div>
+          <div class="guess-ratio-box" aria-label="上证指数看涨看跌比例">
+            <button id="bullRatioBar" class="guess-ratio-fill bull" type="button" data-guess-direction="bull" disabled>看涨 --%</button>
+            <button id="bearRatioBar" class="guess-ratio-fill bear" type="button" data-guess-direction="bear" disabled>看跌 --%</button>
           </div>
-          <p id="guessLockNote" class="guess-rule-note">每期 09:25 锁定，结果按目标交易日收盘价相对上一交易日收盘价判定。</p>
+          <p id="guessLockNote" class="guess-rule-note">预测上证指数下一交易日收盘涨跌，目标日 09:25 锁定。</p>
+          <a id="guessLoginAction" class="guess-login-action" href="./login.html?next=./index.html" hidden>登录后参与签到和猜涨跌</a>
+          <p id="guessActionMessage" class="guess-rule-note" aria-live="polite"></p>
         </div>
       </section>
 
@@ -129,6 +131,6 @@
       </footer>
     </main>
 
-    <script src="./app.js?v=20260804-account-menu-2"></script>
+    <script src="./app.js?v=20260804-market-activity-1"></script>
   </body>
 </html>

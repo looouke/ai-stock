@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>管理员后台 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260804-stock-job-scroll-1" />
+    <link rel="stylesheet" href="./styles.css?v=20260804-market-activity-1" />
   </head>
   <body>
     <header class="topbar">
@@ -506,6 +506,11 @@
             <div class="member-exchange-actions"><button id="memberSaveRules" type="button">保存兑换规则</button></div>
           </section>
 
+          <section id="marketActivityAdmin" class="admin-panel muted-panel" data-admin-section="member">
+            <div class="section-head"><div><p class="section-kicker">Market Activity</p><h2>签到与猜涨跌活动记录</h2><p>只读查看上证指数竞猜轮次、参与人数、结算结果与异常信息。</p></div><button id="adminRefreshMarketActivity" type="button">刷新记录</button></div>
+            <div id="adminMarketActivityList" class="market-activity-admin-list" aria-live="polite">正在读取活动记录。</div>
+          </section>
+
           <section id="auditSettings" class="admin-panel muted-panel" data-admin-section="system">
             <p class="section-kicker">Auto Review</p>
             <h2>自动审核规则</h2>
@@ -525,6 +530,6 @@
       </footer>
     </main>
 
-    <script src="./admin.js?v=20260804-stock-job-history-1"></script>
+    <script src="./admin.js?v=20260804-market-activity-1"></script>
   </body>
 </html>

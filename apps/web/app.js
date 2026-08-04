@@ -4,6 +4,7 @@
   const AUTH_API_BASE = "http://127.0.0.1:8100/api/auth";
   const STOCK_ANALYSIS_API_BASE = "http://127.0.0.1:8100/api/stock-analysis";
   const MEMBERSHIP_API_BASE = "http://127.0.0.1:8100/api/membership";
+  const MARKET_ACTIVITY_API_BASE = `${MEMBERSHIP_API_BASE}/market-activity`;
 
   const eventCache = new Map();
   const summaryCache = new Map();
@@ -1257,7 +1258,7 @@
     return `预测${date.getMonth() + 1}月${date.getDate()}日 ${weekdayText(date)} 收盘涨跌`;
   }
 
-  function initGuessCard() {
+  function initLegacyGuessCard() {
     const target = document.getElementById("nextRoundTarget");
     const participants = document.getElementById("guessParticipants");
     const points = document.getElementById("userPoints");
@@ -1322,6 +1323,87 @@
     });
 
     render();
+  }
+
+  function initGuessCard() {
+    const target = document.getElementById("nextRoundTarget");
+    const participants = document.getElementById("guessParticipants");
+    const points = document.getElementById("userPoints");
+    const checkIn = document.getElementById("checkInButton");
+    const loginAction = document.getElementById("guessLoginAction");
+    const note = document.getElementById("guessLockNote");
+    const message = document.getElementById("guessActionMessage");
+    const bars = Array.from(document.querySelectorAll("[data-guess-direction]"));
+    if (!target || !bars.length) return;
+
+    let signedIn = false;
+    const setMessage = (value = "") => { if (message) message.textContent = value; };
+    const labelDirection = (value) => value === "bull" ? "看涨" : "看跌";
+    const renderRound = (round, member = null) => {
+      if (!round) return;
+      target.textContent = `预测 ${round.target_date || "--"} 上证指数收盘涨跌`;
+      if (participants) participants.textContent = `${Number(round.participants || 0).toLocaleString("zh-CN")} 人参与`;
+      const percentages = { bull: Number(round.bull_percent ?? 50), bear: Number(round.bear_percent ?? 50) };
+      bars.forEach((bar) => {
+        const direction = bar.dataset.guessDirection;
+        const selected = member?.round?.user_prediction?.direction === direction;
+        bar.style.width = `${Math.max(0, percentages[direction])}%`;
+        bar.textContent = `${labelDirection(direction)} ${percentages[direction]}%`;
+        bar.classList.toggle("active", selected);
+        bar.disabled = !signedIn || round.status !== "open";
+        bar.title = !signedIn ? "登录后可参与" : round.status !== "open" ? "本期预测已锁定" : `选择${labelDirection(direction)}`;
+      });
+      if (note) {
+        if (round.status === "settled") note.textContent = `本期已结算：${round.outcome === "bull" ? "上证指数上涨" : round.outcome === "bear" ? "上证指数下跌" : "上证指数平盘，本期不奖不扣"}。`;
+        else if (round.status === "locked") note.textContent = "本期预测已锁定，等待目标交易日收盘自动结算。";
+        else note.textContent = `预测上证指数下一交易日收盘涨跌，${String(round.lock_at || "").slice(0, 16).replace("T", " ")} 锁定。`;
+      }
+      if (!signedIn) {
+        if (points) points.textContent = "登录后可见";
+        if (checkIn) { checkIn.disabled = true; checkIn.textContent = "登录后签到"; }
+        if (loginAction) loginAction.hidden = false;
+        return;
+      }
+      const activity = member || {};
+      if (points) points.textContent = String(activity.points ?? "--");
+      const checkin = activity.checkin || {};
+      if (checkIn) { checkIn.disabled = Boolean(checkin.checked_in_today); checkIn.textContent = checkin.checked_in_today ? "今日已签到" : "签到 +1"; }
+      const streak = document.getElementById("streakRewardText");
+      if (streak) streak.textContent = `连续签到 ${checkin.streak_days || 0} 天；每日 +1，每满 7 天额外 +5。`;
+      if (loginAction) loginAction.hidden = true;
+      const prediction = activity.round?.user_prediction;
+      const previous = activity.round?.previous_result;
+      if (prediction?.status === "settled") setMessage(`本期${prediction.result === "correct" ? "猜对" : prediction.result === "wrong" ? "猜错" : "平盘不结算"}，积分 ${Number(prediction.point_delta || 0) > 0 ? "+" : ""}${prediction.point_delta || 0}。`);
+      else if (prediction) setMessage(`已选择${labelDirection(prediction.direction)}，${round.status === "open" ? "锁定前可修改" : "等待收盘结算"}。`);
+      else if (previous) setMessage(`上期结果：${previous.result === "correct" ? "猜对" : previous.result === "wrong" ? "猜错" : "平盘"}，积分 ${Number(previous.point_delta || 0) > 0 ? "+" : ""}${previous.point_delta || 0}。`);
+      else setMessage("");
+    };
+
+    const loadActivity = async () => {
+      const publicRound = await fetchJson(MARKET_ACTIVITY_API_BASE);
+      try {
+        await authRequest("/me");
+        signedIn = true;
+        const member = await membershipRequest("/market-activity/me");
+        renderRound(member.round || publicRound, member);
+      } catch (error) {
+        signedIn = false;
+        renderRound(publicRound);
+      }
+    };
+
+    checkIn?.addEventListener("click", async () => {
+      if (!signedIn) return;
+      checkIn.disabled = true;
+      try { const data = await membershipRequest("/check-in", { method: "POST" }); setMessage(`签到成功，获得 ${data.awarded} 积分。`); await loadActivity(); }
+      catch (error) { setMessage(error.message || "签到失败，请稍后重试。"); await loadActivity(); }
+    });
+    bars.forEach((bar) => bar.addEventListener("click", async () => {
+      if (!signedIn || bar.disabled) return;
+      try { await membershipRequest("/market-activity/prediction", { method: "POST", body: JSON.stringify({ direction: bar.dataset.guessDirection }) }); await loadActivity(); }
+      catch (error) { setMessage(error.message || "提交预测失败，请稍后重试。"); }
+    }));
+    loadActivity().catch(() => setMessage("活动状态暂时无法读取，请稍后刷新。"));
   }
 
   document.addEventListener("DOMContentLoaded", () => {

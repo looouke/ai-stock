@@ -4,12 +4,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.routers import admin, auth, calendar, intelligence, membership, questions, quota, reports, search, stock_analysis, stocks, subscriptions, market
 from app.services.calendar_scheduler import CalendarScheduler
 from app.services.market_scheduler import MarketScheduler
+from app.services.market_guess_service import MarketGuessScheduler, market_guess_service
 from app.services import stock_analysis_service as stock_service_module
 from app.services.stock_analysis_service import StockAnalysisService
 
 app = FastAPI(title="AI Stock Analysis API", version="0.1.0")
 calendar_scheduler = CalendarScheduler(calendar.service)
 market_scheduler = MarketScheduler(admin.market_service)
+market_guess_scheduler = MarketGuessScheduler(market_guess_service)
 
 app.add_middleware(
     CORSMiddleware,
@@ -38,6 +40,7 @@ app.include_router(market.router, prefix="/api/market", tags=["market"])
 async def startup_calendar_scheduler() -> None:
     calendar_scheduler.start()
     market_scheduler.start()
+    market_guess_scheduler.start()
     stock_service_module.stock_analysis_service = StockAnalysisService(admin.content_service)
     stock_service_module.stock_analysis_service.start()
 
@@ -46,6 +49,7 @@ async def startup_calendar_scheduler() -> None:
 async def shutdown_calendar_scheduler() -> None:
     await calendar_scheduler.stop()
     await market_scheduler.stop()
+    await market_guess_scheduler.stop()
     if stock_service_module.stock_analysis_service:
         await stock_service_module.stock_analysis_service.stop()
 

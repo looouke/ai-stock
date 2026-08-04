@@ -6,10 +6,11 @@ import os
 import secrets
 import sqlite3
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
@@ -65,6 +66,15 @@ class AccountService:
                 CREATE TABLE IF NOT EXISTS exchange_rules (
                     feature TEXT PRIMARY KEY, enabled INTEGER NOT NULL, cost INTEGER NOT NULL, units INTEGER NOT NULL, updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS member_checkins (
+                    user_id TEXT NOT NULL, checkin_date TEXT NOT NULL, streak_days INTEGER NOT NULL,
+                    base_points INTEGER NOT NULL, bonus_points INTEGER NOT NULL, created_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, checkin_date)
+                );
+                CREATE TABLE IF NOT EXISTS activity_point_awards (
+                    event_key TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL,
+                    balance_after INTEGER NOT NULL, created_at TEXT NOT NULL
+                );
             """)
             columns = {row[1] for row in self._conn.execute("PRAGMA table_info(users)").fetchall()}
             additions = {
@@ -90,6 +100,10 @@ class AccountService:
     @staticmethod
     def _now() -> datetime:
         return datetime.now(UTC)
+
+    @staticmethod
+    def _china_now() -> datetime:
+        return datetime.now(ZoneInfo("Asia/Shanghai"))
 
     @staticmethod
     def _hash_password(password: str, salt: bytes | None = None) -> str:
@@ -262,8 +276,12 @@ class AccountService:
         with self._lock:
             if not self._conn.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
                 raise KeyError(user_id)
-            for table in ("sessions", "quota_usage", "benefit_usage", "point_ledger", "member_audit"):
+            for table in ("sessions", "quota_usage", "benefit_usage", "point_ledger", "member_audit", "member_checkins", "activity_point_awards"):
                 self._conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+            try:
+                self._conn.execute("DELETE FROM market_guess_entries WHERE user_id=?", (user_id,))
+            except sqlite3.OperationalError:
+                pass
             self._conn.execute("DELETE FROM users WHERE id=?", (user_id,))
             self._conn.commit()
 
@@ -291,14 +309,62 @@ class AccountService:
             self._conn.execute("UPDATE users SET points=? WHERE id=?", (after, user["id"])); self._conn.execute("INSERT INTO benefit_usage (user_id,usage_date,feature,used,bonus) VALUES (?,?,?,0,?) ON CONFLICT(user_id,usage_date,feature) DO UPDATE SET bonus=bonus+excluded.bonus", (user["id"], today, feature, rule["units"])); self._conn.execute("INSERT INTO point_ledger VALUES (?,?,?,?,?,?,?)", (str(uuid4()), user["id"], -rule["cost"], after, "redeem", f"兑换 {feature} 权益 {rule['units']} 次", self._now().isoformat())); self._conn.commit()
         return {"user": self.get_user(user["id"]), "entitlements": self.entitlements(self.get_user(user["id"]))}
 
-    def check_in(self, user: dict[str, Any], points: int = 5) -> dict[str, Any]:
-        today = self._now().date().isoformat()
+    def check_in(self, user: dict[str, Any]) -> dict[str, Any]:
+        now = self._china_now()
+        today = now.date()
         with self._lock:
-            exists = self._conn.execute("SELECT 1 FROM point_ledger WHERE user_id=? AND kind='check_in' AND substr(created_at,1,10)=?", (user["id"], today)).fetchone()
-            if exists: raise ValueError("今日已签到")
-            current = self._conn.execute("SELECT points FROM users WHERE id=?", (user["id"],)).fetchone()["points"]; after = int(current) + points
-            self._conn.execute("UPDATE users SET points=? WHERE id=?", (after, user["id"])); self._conn.execute("INSERT INTO point_ledger VALUES (?,?,?,?,?,?,?)", (str(uuid4()), user["id"], points, after, "check_in", "每日签到", self._now().isoformat())); self._conn.commit()
-        return {"points": after, "awarded": points}
+            exists = self._conn.execute("SELECT 1 FROM member_checkins WHERE user_id=? AND checkin_date=?", (user["id"], today.isoformat())).fetchone()
+            if exists:
+                raise ValueError("今日已签到")
+            previous = self._conn.execute("SELECT checkin_date, streak_days FROM member_checkins WHERE user_id=? ORDER BY checkin_date DESC LIMIT 1", (user["id"],)).fetchone()
+            previous_date = date.fromisoformat(previous["checkin_date"]) if previous else None
+            streak_days = int(previous["streak_days"]) + 1 if previous_date == today - timedelta(days=1) else 1
+            base_points = 1
+            bonus_points = 5 if streak_days % 7 == 0 else 0
+            awarded = base_points + bonus_points
+            current = int(self._conn.execute("SELECT points FROM users WHERE id=?", (user["id"],)).fetchone()["points"])
+            after = current + awarded
+            created_at = now.isoformat(timespec="seconds")
+            self._conn.execute("UPDATE users SET points=? WHERE id=?", (after, user["id"]))
+            self._conn.execute("INSERT INTO member_checkins VALUES (?,?,?,?,?,?)", (user["id"], today.isoformat(), streak_days, base_points, bonus_points, created_at))
+            self._conn.execute("INSERT INTO point_ledger VALUES (?,?,?,?,?,?,?)", (str(uuid4()), user["id"], base_points, current + base_points, "check_in", "每日签到", created_at))
+            if bonus_points:
+                self._conn.execute("INSERT INTO point_ledger VALUES (?,?,?,?,?,?,?)", (str(uuid4()), user["id"], bonus_points, after, "check_in_streak", f"连续签到 {streak_days} 天奖励", created_at))
+            self._conn.commit()
+        return {"points": after, "awarded": awarded, "base_awarded": base_points, "streak_bonus": bonus_points, "streak_days": streak_days, "checked_in_today": True}
+
+    def checkin_status(self, user_id: str) -> dict[str, Any]:
+        today = self._china_now().date()
+        with self._lock:
+            row = self._conn.execute("SELECT streak_days, base_points, bonus_points FROM member_checkins WHERE user_id=? AND checkin_date=?", (user_id, today.isoformat())).fetchone()
+            previous = self._conn.execute("SELECT checkin_date, streak_days FROM member_checkins WHERE user_id=? ORDER BY checkin_date DESC LIMIT 1", (user_id,)).fetchone()
+        checked_in = bool(row)
+        if checked_in:
+            streak_days = int(row["streak_days"])
+        elif previous and date.fromisoformat(previous["checkin_date"]) == today - timedelta(days=1):
+            streak_days = int(previous["streak_days"])
+        else:
+            streak_days = 0
+        return {"checked_in_today": checked_in, "streak_days": streak_days, "next_streak_bonus_days": 7 - (streak_days % 7)}
+
+    def apply_activity_points(self, user_id: str, delta: int, kind: str, note: str, event_key: str = "") -> dict[str, Any]:
+        with self._lock:
+            if event_key:
+                awarded = self._conn.execute("SELECT delta, balance_after FROM activity_point_awards WHERE event_key=?", (event_key,)).fetchone()
+                if awarded:
+                    return {"points": int(awarded["balance_after"]), "delta": int(awarded["delta"]), "already_applied": True}
+            row = self._conn.execute("SELECT points FROM users WHERE id=?", (user_id,)).fetchone()
+            if not row:
+                raise KeyError(user_id)
+            current = int(row["points"])
+            after = max(0, current + int(delta))
+            actual = after - current
+            self._conn.execute("UPDATE users SET points=? WHERE id=?", (after, user_id))
+            self._conn.execute("INSERT INTO point_ledger VALUES (?,?,?,?,?,?,?)", (str(uuid4()), user_id, actual, after, kind, note, self._china_now().isoformat(timespec="seconds")))
+            if event_key:
+                self._conn.execute("INSERT INTO activity_point_awards VALUES (?,?,?,?,?)", (event_key, user_id, actual, after, self._china_now().isoformat(timespec="seconds")))
+            self._conn.commit()
+        return {"points": after, "delta": actual}
 
     def system_test_user(self) -> dict[str, Any]:
         try: return self.get_user_by_email("admin-stock-test@local")

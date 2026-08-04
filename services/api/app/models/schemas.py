@@ -110,6 +110,10 @@ class MemberRedeemRequest(BaseModel):
     feature: str = Field(pattern="^(stock|question|screening)$")
 
 
+class MarketGuessPredictionRequest(BaseModel):
+    direction: str = Field(pattern="^(bull|bear)$")
+
+
 class ScreeningRequest(BaseModel):
     market_cap: str = Field(default="large", max_length=30)
     valuation: str = Field(default="low", max_length=30)

@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.models.schemas import MemberRedeemRequest, ScreeningRequest
+from app.models.schemas import MarketGuessPredictionRequest, MemberRedeemRequest, ScreeningRequest
 from app.routers.auth import current_user
 from app.services.account_service import account_service
+from app.services.market_guess_service import market_guess_service
 from app.services.admin_content_service import AdminContentService
 from app.agents.openclaw_client import OpenClawAgentClient
 
@@ -37,7 +38,25 @@ async def get_exchange_rules(user: dict = Depends(current_user)) -> dict:
 async def check_in(user: dict = Depends(current_user)) -> dict:
     try:
         result = account_service.check_in(user)
-        return {**result, **summary(user)}
+        return {**result, **summary(user), "activity": market_guess_service.member_state(user["id"])}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/market-activity")
+async def market_activity() -> dict:
+    return market_guess_service.public_state()
+
+
+@router.get("/market-activity/me")
+async def market_activity_me(user: dict = Depends(current_user)) -> dict:
+    return market_guess_service.member_state(user["id"])
+
+
+@router.post("/market-activity/prediction")
+async def submit_market_prediction(payload: MarketGuessPredictionRequest, user: dict = Depends(current_user)) -> dict:
+    try:
+        return market_guess_service.submit_prediction(user["id"], payload.direction)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
