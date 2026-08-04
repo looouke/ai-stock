@@ -317,7 +317,7 @@
 
   async function initHeaderAccount() {
     const header = document.querySelector(".topbar-right");
-    if (!header || document.querySelector(".account-link")) return;
+    if (!header || document.querySelector(".account-menu")) return;
     try {
       const data = await authRequest("/me");
       const user = data.user || {};
@@ -327,11 +327,26 @@
       register?.remove();
       const email = String(user.email || "会员");
       const status = user.member_status === "paid" ? "付费会员" : "会员";
-      const account = document.createElement("a");
-      account.className = "account-link";
-      account.href = "./member.html";
-      account.setAttribute("aria-label", "进入我的会员中心");
-      account.innerHTML = `<span class="account-avatar">${escapeHtml(email.slice(0, 1).toUpperCase())}</span><span class="account-copy"><strong>${escapeHtml(status)}</strong><small>${escapeHtml(email)}</small></span>`;
+      const account = document.createElement("div");
+      account.className = "account-menu";
+      account.innerHTML = `<button class="account-menu-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-label="打开账户菜单"><span class="account-avatar">${escapeHtml(email.slice(0, 1).toUpperCase())}</span><span class="account-copy"><strong>${escapeHtml(status)}</strong><small>${escapeHtml(email)}</small></span></button><div class="account-menu-popover" role="menu" hidden><a href="./member.html" role="menuitem">个人中心</a><button type="button" role="menuitem" data-account-logout>退出登录</button></div>`;
+      const trigger = account.querySelector(".account-menu-trigger");
+      const popover = account.querySelector(".account-menu-popover");
+      const closeMenu = () => { popover.hidden = true; trigger.setAttribute("aria-expanded", "false"); };
+      trigger.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const nextOpen = popover.hidden;
+        closeMenu();
+        if (nextOpen) { popover.hidden = false; trigger.setAttribute("aria-expanded", "true"); }
+      });
+      document.addEventListener("click", (event) => { if (!account.contains(event.target)) closeMenu(); });
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenu(); });
+      account.querySelector("[data-account-logout]")?.addEventListener("click", async () => {
+        const logout = account.querySelector("[data-account-logout]");
+        logout.disabled = true;
+        try { await authRequest("/logout", { method: "POST" }); window.location.href = "./index.html"; }
+        catch (error) { logout.textContent = "退出失败，请重试"; logout.disabled = false; }
+      });
       header.append(account);
     } catch (error) {
       // Unauthenticated visitors retain the static login and register actions.
