@@ -410,6 +410,9 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .admin-report-summary textarea[readonly] { border: 0; padding: 0; background: transparent; }
 .admin-report-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 10px; }
 .admin-report-section { margin-top: 16px; }
+.admin-report-charts { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, .65fr); gap: 16px; }
+.admin-report-charts > article { min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 14px; background: #f9fbfb; }
+.admin-score-label { color: var(--teal); font-size: 18px; }
 .admin-report-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .admin-report-sections article { border-left: 3px solid var(--teal); padding: 12px 14px; background: #f8fbfb; }
 .admin-report-sections h3 { margin: 0 0 7px; font-size: 15px; }
@@ -606,6 +609,7 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
   .member-exchange-row label:not(.member-switch) { grid-column: span 1; }
   .stock-job-toolbar { grid-template-columns: 1fr; }
   .admin-report-layout { grid-template-columns: 1fr; }
+  .admin-report-charts { grid-template-columns: 1fr; }
   .admin-report-sources { grid-template-columns: 1fr; }
   .admin-news-meta, .admin-row-actions { grid-column: 2; }
   .admin-row-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -19,6 +19,13 @@
       <section id="reportPageError" class="admin-report-error" hidden></section>
       <section id="reportPageContent" hidden>
         <div id="reportPageMetrics" class="market-board stock-market-board"></div>
+        <section class="admin-report-section">
+          <div class="section-head compact-section-head"><div><p class="section-kicker">Visual Research</p><h2>技术走势与六维研究雷达</h2></div></div>
+          <div class="admin-report-charts">
+            <article><div class="chart-toolbar"><h3>日 K 与均线</h3><span id="reportPageChartStatus" class="chart-status">--</span></div><canvas id="reportPageKline" class="stock-chart-canvas" width="720" height="300"></canvas></article>
+            <article><div class="chart-toolbar"><h3>研究健康度</h3><strong id="reportPageScore" class="admin-score-label">--</strong></div><canvas id="reportPageRadar" class="stock-radar-canvas" width="360" height="260"></canvas></article>
+          </div>
+        </section>
         <div class="admin-report-layout">
           <article class="admin-report-summary"><p class="section-kicker">Summary</p><h2>报告摘要</h2><textarea id="reportPageSummary" rows="7" readonly></textarea><div class="admin-report-actions"><button id="reportPageSave" type="button" hidden>保存并重新审核</button><span id="reportPageSaveStatus" class="helper-text"></span></div></article>
           <article class="admin-report-side"><p class="section-kicker">Quality</p><h2>审核与数据状态</h2><div id="reportPageQuality" class="data-module-status"></div><p id="reportPageCompliance" class="helper-text"></p></article>
@@ -29,6 +36,6 @@
         <section class="admin-report-section"><p class="section-kicker">Sources</p><h2>核验来源</h2><div id="reportPageSources" class="admin-report-sources"></div></section>
       </section>
     </main>
-    <script src="./admin-stock-report.js?v=20260804-stock-report-view-1"></script>
+    <script src="./admin-stock-report.js?v=20260804-stock-report-view-2"></script>
   </body>
 </html>
