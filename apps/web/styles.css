@@ -398,6 +398,26 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .stock-job-actions button { min-height: 32px; border: 1px solid #cfe1df; border-radius: 6px; padding: 0 9px; background: #f8fbfb; color: var(--teal-dark); font-size: 12px; font-weight: 900; cursor: pointer; }
 .stock-job-actions .stock-job-delete { border-color: #efc2b9; background: #fff7f5; color: var(--red); }
 .stock-job-empty { padding: 28px !important; color: var(--muted) !important; text-align: center; }
+.admin-report-page { padding: 36px 0 64px; }
+.admin-report-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 26px 0; }
+.admin-report-head h1 { margin: 4px 0 10px; font-size: 30px; }
+.admin-report-head .lede { max-width: 760px; margin: 0; }
+.admin-report-error { margin: 18px 0; border: 1px solid #efc2b9; border-radius: 8px; padding: 16px; background: #fff7f5; color: var(--red); }
+.admin-report-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, .75fr); gap: 16px; margin-top: 16px; }
+.admin-report-summary, .admin-report-side, .admin-report-section { border: 1px solid var(--line); border-radius: 8px; padding: 20px; background: #fff; }
+.admin-report-summary h2, .admin-report-side h2, .admin-report-section h2 { margin: 0 0 12px; font-size: 19px; }
+.admin-report-summary textarea { width: 100%; resize: vertical; color: #344150; line-height: 1.7; }
+.admin-report-summary textarea[readonly] { border: 0; padding: 0; background: transparent; }
+.admin-report-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 10px; }
+.admin-report-section { margin-top: 16px; }
+.admin-report-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.admin-report-sections article { border-left: 3px solid var(--teal); padding: 12px 14px; background: #f8fbfb; }
+.admin-report-sections h3 { margin: 0 0 7px; font-size: 15px; }
+.admin-report-sections p { margin: 0; color: #42505d; line-height: 1.7; white-space: pre-wrap; }
+.admin-report-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.admin-report-sources a { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 13px; color: var(--teal-dark); text-decoration: none; }
+.admin-report-sources a:hover { border-color: var(--teal); background: #f6fbfa; }
+.admin-report-sources span { color: var(--muted); font-size: 12px; }
 .admin-check { display: grid; place-items: center; min-height: 42px; }
 .admin-select-all { min-height: auto; cursor: pointer; }
 .admin-check input { width: 18px; height: 18px; accent-color: var(--teal); }
@@ -585,6 +605,8 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
   .member-exchange-row { grid-template-columns: 1fr auto; gap: 10px; padding: 14px; }
   .member-exchange-row label:not(.member-switch) { grid-column: span 1; }
   .stock-job-toolbar { grid-template-columns: 1fr; }
+  .admin-report-layout { grid-template-columns: 1fr; }
+  .admin-report-sources { grid-template-columns: 1fr; }
   .admin-news-meta, .admin-row-actions { grid-column: 2; }
   .admin-row-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .member-service-section { grid-template-columns: 1fr; }

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>个股报告查看 - 智研股票后台</title>
+    <link rel="stylesheet" href="./styles.css?v=20260804-stock-report-view-1" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./admin.html#stock"><span class="brand-mark">智</span><span>智研股票后台</span></a>
+      <a class="ghost-button" href="./admin.html#stock">返回个股分析</a>
+    </header>
+    <main class="admin-report-page">
+      <section class="admin-report-head">
+        <div><p class="eyebrow">Private Stock Report</p><h1 id="reportPageTitle">正在读取个股报告</h1><p id="reportPageMeta" class="lede">仅管理员可查看任务详情；正常报告仍只向对应用户展示。</p></div>
+        <span id="reportPageStatus" class="status-badge">读取中</span>
+      </section>
+      <section id="reportPageError" class="admin-report-error" hidden></section>
+      <section id="reportPageContent" hidden>
+        <div id="reportPageMetrics" class="market-board stock-market-board"></div>
+        <div class="admin-report-layout">
+          <article class="admin-report-summary"><p class="section-kicker">Summary</p><h2>报告摘要</h2><textarea id="reportPageSummary" rows="7" readonly></textarea><div class="admin-report-actions"><button id="reportPageSave" type="button" hidden>保存并重新审核</button><span id="reportPageSaveStatus" class="helper-text"></span></div></article>
+          <article class="admin-report-side"><p class="section-kicker">Quality</p><h2>审核与数据状态</h2><div id="reportPageQuality" class="data-module-status"></div><p id="reportPageCompliance" class="helper-text"></p></article>
+        </div>
+        <section class="admin-report-section"><p class="section-kicker">Research Sections</p><h2>研究内容</h2><div id="reportPageSections" class="admin-report-sections"></div></section>
+        <section class="admin-report-section"><p class="section-kicker">Timeline</p><h2>重要事件与观察节点</h2><div id="reportPageEvents" class="stock-event-timeline"></div></section>
+        <section class="admin-report-section"><p class="section-kicker">Catalyst Balance</p><h2>催化剂与风险</h2><div id="reportPageCatalysts" class="catalyst-grid"></div></section>
+        <section class="admin-report-section"><p class="section-kicker">Sources</p><h2>核验来源</h2><div id="reportPageSources" class="admin-report-sources"></div></section>
+      </section>
+    </main>
+    <script src="./admin-stock-report.js?v=20260804-stock-report-view-1"></script>
+  </body>
+</html>

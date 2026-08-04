@@ -1014,15 +1014,9 @@
       const labels = { queued: "排队中", running: "分析中", completed: "已完成", needs_review: "需复核", failed: "失败" };
       list.innerHTML = (data.items || []).map((item) => `<tr><td><strong>${escapeHtml(item.stock_name || item.stock_code || "--")}</strong><small>${escapeHtml(item.stock_code || "--")}</small></td><td>${escapeHtml(item.user || "--")}</td><td><span class="stock-job-status stock-job-status-${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || item.status || "--")}</span></td><td><time>${escapeHtml(String(item.created_at || "--").replace("T", " ").slice(0, 16))}</time></td><td class="stock-job-error" title="${escapeHtml(item.error || "无异常")}">${escapeHtml(item.error || "--")}</td><td><div class="stock-job-actions"><button type="button" data-stock-job-detail="${escapeHtml(item.job_id)}">查看</button><button type="button" data-stock-job-retry="${escapeHtml(item.job_id)}">重试</button><button class="stock-job-delete" type="button" data-stock-job-delete="${escapeHtml(item.job_id)}">删除</button></div></td></tr>`).join("") || '<tr><td colspan="6" class="stock-job-empty">暂无符合条件的个股请求。</td></tr>';
       if (badge) badge.textContent = `共 ${data.count || 0} 条`;
-      list.querySelectorAll("[data-stock-job-detail]").forEach((button) => button.addEventListener("click", async () => {
-        const detail = await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobDetail)}`);
-        if (!detail.payload) return setAIContentStatus(detail.error || "暂无报告内容");
-        const summary = window.prompt("编辑个股报告摘要（保存后重新进行合规校验）", detail.payload.summary || "");
-        if (summary !== null && summary.trim()) {
-          await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobDetail)}`, { method: "PUT", body: JSON.stringify({ ...detail.payload, summary: summary.trim() }) });
-          await loadStockJobs();
-          setAIContentStatus("个股报告已保存并重新审核");
-        }
+      list.querySelectorAll("[data-stock-job-detail]").forEach((button) => button.addEventListener("click", () => {
+        sessionStorage.setItem("admin-token", $("#adminToken")?.value || "dev-admin");
+        window.open(`./admin-stock-report.html?job_id=${encodeURIComponent(button.dataset.stockJobDetail)}`, "_blank", "noopener");
       }));
       list.querySelectorAll("[data-stock-job-retry]").forEach((button) => button.addEventListener("click", async () => {
         await request(`/stock-jobs/${encodeURIComponent(button.dataset.stockJobRetry)}/retry`, { method: "POST" });
