@@ -1012,8 +1012,14 @@
       const status = $("#adminStockJobStatusFilter")?.value || "";
       const data = await request(`/stock-jobs${status ? `?status=${encodeURIComponent(status)}` : ""}`);
       const labels = { queued: "排队中", running: "分析中", completed: "已完成", needs_review: "需复核", failed: "失败" };
-      list.innerHTML = (data.items || []).map((item) => `<tr><td><strong>${escapeHtml(item.stock_name || item.stock_code || "--")}</strong><small>${escapeHtml(item.stock_code || "--")}</small></td><td>${escapeHtml(item.user || "--")}</td><td><span class="stock-job-status stock-job-status-${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || item.status || "--")}</span></td><td><time>${escapeHtml(String(item.created_at || "--").replace("T", " ").slice(0, 16))}</time></td><td class="stock-job-error" title="${escapeHtml(item.error || "无异常")}">${escapeHtml(item.error || "--")}</td><td><div class="stock-job-actions"><button type="button" data-stock-job-detail="${escapeHtml(item.job_id)}">查看</button><button type="button" data-stock-job-retry="${escapeHtml(item.job_id)}">重试</button><button class="stock-job-delete" type="button" data-stock-job-delete="${escapeHtml(item.job_id)}">删除</button></div></td></tr>`).join("") || '<tr><td colspan="6" class="stock-job-empty">暂无符合条件的个股请求。</td></tr>';
-      if (badge) badge.textContent = `共 ${data.count || 0} 条`;
+      const items = data.items || [];
+      list.innerHTML = items.map((item) => {
+        const completed = item.status === "completed";
+        const note = item.error || (completed ? "报告已生成，可查看" : item.status === "running" ? "智能体分析中" : item.status === "queued" ? "等待分析" : "--");
+        const retryAction = ["needs_review", "failed"].includes(item.status) ? `<button type="button" data-stock-job-retry="${escapeHtml(item.job_id)}">重试</button>` : "";
+        return `<tr><td><strong>${escapeHtml(item.stock_name || item.stock_code || "--")}</strong><small>${escapeHtml(item.stock_code || "--")}</small></td><td>${escapeHtml(item.user || "--")}</td><td><span class="stock-job-status stock-job-status-${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || item.status || "--")}</span></td><td><time>${escapeHtml(String(item.created_at || "--").replace("T", " ").slice(0, 16))}</time></td><td><time>${escapeHtml(String(item.updated_at || "--").replace("T", " ").slice(0, 16))}</time></td><td class="stock-job-error" title="${escapeHtml(note)}">${escapeHtml(note)}</td><td><div class="stock-job-actions"><button type="button" data-stock-job-detail="${escapeHtml(item.job_id)}">查看</button>${retryAction}<button class="stock-job-delete" type="button" data-stock-job-delete="${escapeHtml(item.job_id)}">删除</button></div></td></tr>`;
+      }).join("") || '<tr><td colspan="7" class="stock-job-empty">暂无符合条件的个股请求。</td></tr>';
+      if (badge) { const completedCount = items.filter((item) => item.status === "completed").length; badge.textContent = `共 ${data.count || 0} 条，已生成 ${completedCount} 条`; }
       list.querySelectorAll("[data-stock-job-detail]").forEach((button) => button.addEventListener("click", () => {
         sessionStorage.setItem("admin-token", $("#adminToken")?.value || "dev-admin");
         window.open(`./admin-stock-report.html?job_id=${encodeURIComponent(button.dataset.stockJobDetail)}`, "_blank", "noopener");
