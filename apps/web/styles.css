@@ -54,6 +54,19 @@ body::before {
 main { width: min(1180px, calc(100% - 32px)); margin: 0 auto; }
 .hero { min-height: calc(100vh - 68px); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.75fr); align-items: center; gap: clamp(24px, 5vw, 72px); padding: 54px 0 80px; }
 .hero:not(.stock-hero):not(.member-hero) { grid-template-columns: 1fr; min-height: auto; padding: 34px 0 36px; }
+.member-hero { min-height: auto; grid-template-columns: minmax(0, 1fr) minmax(380px, .78fr); align-items: center; gap: clamp(28px, 4vw, 52px); padding: 30px 0 32px; }
+.member-hero .hero-copy h1 { margin: 6px 0 10px; }
+.member-hero .hero-copy .lede { max-width: 650px; margin: 0; }
+.member-hero .hero-actions { margin-top: 18px; }
+.member-hero .query-panel { padding: 17px; }
+.member-hero .query-panel > .section-kicker { margin: 0 0 10px; }
+.member-hero .member-benefits { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.member-hero .metric { min-height: 66px; padding: 10px 11px; }
+.member-hero .metric span { font-size: 12px; }
+.member-hero .metric strong { margin-top: 6px; font-size: 17px; white-space: nowrap; }
+.member-hero .admin-actions { display: flex; gap: 8px; margin-top: 10px; }
+.member-hero .admin-actions button { min-height: 34px; padding: 0 12px; font-size: 13px; }
+.member-hero #memberStatusMessage { min-height: 0; margin: 8px 0 0; font-size: 12px; line-height: 1.45; }
 .stock-hero { min-height: 300px; gap: clamp(28px, 4vw, 48px); padding: 32px 0; }
 .stock-hero .hero-copy { align-self: center; }
 .stock-hero .hero-copy h1 { margin: 6px 0 12px; }
@@ -621,6 +634,7 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
   .topbar-right { width: 100%; justify-content: flex-end; flex-wrap: wrap; }
   .nav { order: 1; display: grid; grid-template-columns: repeat(5, minmax(48px, 1fr)); overflow-x: auto; white-space: nowrap; max-width: 100%; padding-bottom: 2px; }
   .hero, .personalization, .visual-row, .subscribe-section { grid-template-columns: 1fr; }
+  .member-hero { grid-template-columns: 1fr; }
   .home-hero, .home-feature-card.primary-feature { grid-template-columns: 1fr; }
   .home-feature-grid { grid-template-columns: 1fr; }
   .home-feature-card.primary-feature { grid-column: auto; }
@@ -694,6 +708,7 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
   .mini-calendar-days { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .screener-panel, .screener-results { grid-template-columns: 1fr; }
   .member-benefits { grid-template-columns: 1fr; }
+  .member-hero .member-benefits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .recharge-section { grid-template-columns: 1fr; }
   .kline-panel { min-height: 410px; }
   .market-tabs { justify-self: stretch; display: grid; grid-template-columns: repeat(3, 1fr); }

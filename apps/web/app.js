@@ -294,11 +294,14 @@
   }
 
   async function membershipRequest(path, options = {}) {
-    const response = await fetch(`${MEMBERSHIP_API_BASE}${path}`, {
-      ...options,
-      credentials: "include",
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) }
-    });
+    const requestOptions = { ...options, credentials: "include", headers: { "Content-Type": "application/json", ...(options.headers || {}) } };
+    let response;
+    try { response = await fetch(`${MEMBERSHIP_API_BASE}${path}`, requestOptions); }
+    catch (firstError) {
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      try { response = await fetch(`${MEMBERSHIP_API_BASE}${path}`, requestOptions); }
+      catch (secondError) { const error = new Error("会员服务暂时无法连接，请确认网站 API 服务已启动后重试。"); error.status = 0; throw error; }
+    }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = new Error(data.detail || "请求失败");
