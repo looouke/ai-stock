@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>个股 AI 分析 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260804-stock-details-1" />
+    <link rel="stylesheet" href="./styles.css?v=20260804-stock-report-layout-1" />
   </head>
   <body>
     <header class="topbar">
@@ -111,6 +111,12 @@
           <div id="stockRiskFactors" class="stock-risk-factors" hidden></div>
         </section>
 
+        <section class="stock-insight-section stock-full-report" aria-label="完整研究内容">
+          <div class="section-head compact-section-head"><div><p class="section-kicker">Research Sections</p><h3>完整研究内容</h3></div><span id="stockReportDataNote" class="chart-status"></span></div>
+          <div id="stockReportSections" class="report-grid stock-report-grid" aria-live="polite"></div>
+          <p id="stockReportCompliance" class="stock-report-compliance">报告完成后将展示数据口径与合规提示。</p>
+        </section>
+
         <section class="stock-insight-section" aria-label="重要事件时间线">
           <div class="section-head compact-section-head"><div><p class="section-kicker">Event Timeline</p><h3>重要事件与观察节点</h3></div></div>
           <div id="stockEventTimeline" class="stock-event-timeline"><p class="muted-text">报告生成后展示已核验的公司事件、公告与观察节点。</p></div>
@@ -125,8 +131,6 @@
           <div class="section-head compact-section-head"><div><p class="section-kicker">Catalyst Balance</p><h3>催化剂与风险平衡表</h3></div></div>
           <div id="stockCatalystTable" class="catalyst-grid"><p class="muted-text">仅展示带有来源或明确待验证标记的研究线索。</p></div>
         </section>
-
-        <div class="report-grid stock-report-grid" aria-live="polite"></div>
 
         <div class="personal-note">
           <h3>个性化风险提示</h3>
@@ -172,7 +176,7 @@
       </form>
     </dialog>
 
-    <script src="./app.js?v=20260804-stock-details-1"></script>
+    <script src="./app.js?v=20260804-stock-report-layout-1"></script>
   </body>
 </html>
 

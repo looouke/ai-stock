@@ -482,7 +482,7 @@
 
   function renderStockEvents(items) {
     const timeline = document.getElementById("stockEventTimeline"); if (!timeline) return;
-    timeline.innerHTML = Array.isArray(items) && items.length ? items.map((item) => `<article class="stock-event ${escapeHtml(item.type || "watch")}"><time>${escapeHtml(item.date || "待定")}</time><div><h4>${escapeHtml(item.title || "观察事项")}</h4><p>${escapeHtml(item.summary || "")}</p></div></article>`).join("") : '<p class="muted-text">暂无经过来源核验的公司事件。</p>';
+    timeline.innerHTML = Array.isArray(items) && items.length ? items.map((item) => `<article class="stock-event ${escapeHtml(item.type || "watch")}"><time>${escapeHtml(item.date || "待定")}</time><div><h4>${escapeHtml(item.title || "观察事项")}</h4><p>${escapeHtml(item.summary || "")}</p>${item.source_url ? `<a href="${escapeHtml(item.source_url)}" target="_blank" rel="noreferrer">查看依据</a>` : ""}</div></article>`).join("") : '<p class="muted-text">暂无经过来源核验的公司事件。</p>';
   }
 
   function renderStockObservationCalendar(items) {
@@ -591,8 +591,12 @@
     activeStockCode = String(stock.stock_code || ""); activeStockTechnical = report.technical || null; activeStockChartPeriod = "day";
     document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.classList.toggle("active", button.dataset.stockChartPeriod === "day"));
     drawStockChart(report.technical); renderResearchScores(report.scores); renderDataModules(report.data_modules); renderStockResearchDetails(report); renderStockEvents(report.event_timeline); renderStockObservationCalendar(report.event_timeline); renderCatalysts(report.catalysts);
-    const cards = document.querySelector("#report .report-grid");
+    const cards = document.getElementById("stockReportSections");
     if (cards) cards.innerHTML = (report.sections || []).map((section) => `<article class="report-card"><h3>${escapeHtml(section.title)}</h3><p>${escapeHtml(section.body)}</p></article>`).join("");
+    const dataNote = document.getElementById("stockReportDataNote");
+    if (dataNote) dataNote.textContent = report.generated_at ? `生成于 ${report.generated_at}` : "";
+    const compliance = document.getElementById("stockReportCompliance");
+    if (compliance) compliance.textContent = report.compliance_note || "本报告基于公开信息和第三方数据自动整理，仅供研究参考，不构成投资建议。";
     const personalized = document.getElementById("personalizedText");
     if (personalized) personalized.textContent = report.personalized_analysis || "请结合自身风险承受能力独立判断。";
     const sourceCount = document.getElementById("sourceCount");
