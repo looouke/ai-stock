@@ -507,6 +507,64 @@
     target.innerHTML = Object.entries(labels).map(([key, label]) => `<span class="${modules?.[key] === "available" ? "available" : "unavailable"}">${label} ${modules?.[key] === "available" ? "已接入" : modules?.[key] === "agent" ? "AI整理" : "待接入"}</span>`).join("");
   }
 
+  function researchValue(value, formatter = formatStockNumber) {
+    if (value === null || value === undefined || value === "") return "--";
+    return formatter(value);
+  }
+
+  function renderStockResearchDetails(report) {
+    const section = document.getElementById("stockResearchDetails");
+    const grid = document.getElementById("stockResearchDetailGrid");
+    const asOf = document.getElementById("stockResearchDataAsOf");
+    const risks = document.getElementById("stockRiskFactors");
+    if (!section || !grid || !asOf || !risks) return;
+
+    const fundamentals = report.fundamentals || {};
+    const capitalFlow = report.capital_flow || {};
+    const institutional = report.institutional_view || {};
+    const riskFactors = Array.isArray(report.risk_factors) ? report.risk_factors.filter(Boolean) : [];
+    const cards = [];
+    const dataTimes = [];
+
+    if (fundamentals.available) {
+      dataTimes.push(fundamentals.data_as_of);
+      cards.push({ title: "基本面与估值", source: fundamentals.provider, rows: [
+        ["营收同比", researchValue(fundamentals.revenue_yoy, (value) => formatStockNumber(value, "%"))],
+        ["利润同比", researchValue(fundamentals.profit_yoy, (value) => formatStockNumber(value, "%"))],
+        ["净资产收益率", researchValue(fundamentals.roe, (value) => formatStockNumber(value, "%"))],
+        ["经营现金流同比", researchValue(fundamentals.operating_cashflow_yoy, (value) => formatStockNumber(value, "%"))],
+        ["市盈率 TTM", researchValue(fundamentals.pe_ttm)],
+        ["市净率", researchValue(fundamentals.pb)]
+      ] });
+    }
+    if (capitalFlow.available) {
+      dataTimes.push(capitalFlow.data_as_of);
+      cards.push({ title: "资金与筹码", source: capitalFlow.provider, rows: [
+        ["主力净流入", researchValue(capitalFlow.main_net_inflow, formatStockAmount)],
+        ["融资余额变化", researchValue(capitalFlow.margin_change_percent, (value) => formatStockNumber(value, "%"))],
+        ["机构持仓变化", researchValue(capitalFlow.institutional_holding_change, (value) => formatStockNumber(value, "%"))]
+      ] });
+    }
+    if (institutional.available) {
+      dataTimes.push(institutional.data_as_of);
+      const ratingParts = [["买入", institutional.buy_count], ["增持", institutional.overweight_count], ["中性", institutional.neutral_count]].filter(([, value]) => value !== null && value !== undefined).map(([label, value]) => `${label} ${value}`).join(" / ");
+      const targetRange = institutional.target_price_low !== null && institutional.target_price_low !== undefined && institutional.target_price_high !== null && institutional.target_price_high !== undefined
+        ? `${formatStockNumber(institutional.target_price_low)} - ${formatStockNumber(institutional.target_price_high)}` : "--";
+      cards.push({ title: "机构预期", source: institutional.provider, rows: [
+        ["覆盖机构", researchValue(institutional.coverage_count, (value) => `${value} 家`)],
+        ["评级分布", ratingParts || "--"],
+        ["目标价区间", targetRange]
+      ] });
+    }
+
+    section.hidden = !cards.length && !riskFactors.length;
+    if (section.hidden) return;
+    asOf.textContent = dataTimes.filter(Boolean).length ? `数据时点：${dataTimes.filter(Boolean).join(" / ")}` : "";
+    grid.innerHTML = cards.map((card) => `<article class="stock-research-detail-card"><header><h4>${escapeHtml(card.title)}</h4>${card.source ? `<span>${escapeHtml(card.source)}</span>` : ""}</header><dl>${card.rows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>`).join("")}</dl></article>`).join("");
+    risks.hidden = !riskFactors.length;
+    risks.innerHTML = riskFactors.length ? `<h4>风险要点</h4><ul>${riskFactors.map((item) => `<li>${escapeHtml(typeof item === "string" ? item : item.title || item.summary || "风险待核验")}</li>`).join("")}</ul>` : "";
+  }
+
   function renderStockSources(sources) {
     const section = document.getElementById("stockSourcesSection"); const target = document.getElementById("stockSources");
     if (!section || !target) return;
@@ -532,7 +590,7 @@
     if (coverage) coverage.textContent = `${report.scores?.coverage_percent ?? 0}%`;
     activeStockCode = String(stock.stock_code || ""); activeStockTechnical = report.technical || null; activeStockChartPeriod = "day";
     document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.classList.toggle("active", button.dataset.stockChartPeriod === "day"));
-    drawStockChart(report.technical); renderResearchScores(report.scores); renderDataModules(report.data_modules); renderStockEvents(report.event_timeline); renderStockObservationCalendar(report.event_timeline); renderCatalysts(report.catalysts);
+    drawStockChart(report.technical); renderResearchScores(report.scores); renderDataModules(report.data_modules); renderStockResearchDetails(report); renderStockEvents(report.event_timeline); renderStockObservationCalendar(report.event_timeline); renderCatalysts(report.catalysts);
     const cards = document.querySelector("#report .report-grid");
     if (cards) cards.innerHTML = (report.sections || []).map((section) => `<article class="report-card"><h3>${escapeHtml(section.title)}</h3><p>${escapeHtml(section.body)}</p></article>`).join("");
     const personalized = document.getElementById("personalizedText");

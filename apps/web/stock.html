@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>个股 AI 分析 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260804-stock-density-1" />
+    <link rel="stylesheet" href="./styles.css?v=20260804-stock-details-1" />
   </head>
   <body>
     <header class="topbar">
@@ -105,6 +105,12 @@
           </div>
         </div>
 
+        <section id="stockResearchDetails" class="stock-insight-section stock-research-details" aria-label="研究数据快照" hidden>
+          <div class="section-head compact-section-head"><div><p class="section-kicker">Research Snapshot</p><h3>研究数据快照</h3></div><span id="stockResearchDataAsOf" class="chart-status"></span></div>
+          <div id="stockResearchDetailGrid" class="stock-research-detail-grid"></div>
+          <div id="stockRiskFactors" class="stock-risk-factors" hidden></div>
+        </section>
+
         <section class="stock-insight-section" aria-label="重要事件时间线">
           <div class="section-head compact-section-head"><div><p class="section-kicker">Event Timeline</p><h3>重要事件与观察节点</h3></div></div>
           <div id="stockEventTimeline" class="stock-event-timeline"><p class="muted-text">报告生成后展示已核验的公司事件、公告与观察节点。</p></div>
@@ -166,7 +172,7 @@
       </form>
     </dialog>
 
-    <script src="./app.js?v=20260804-stock-density-1"></script>
+    <script src="./app.js?v=20260804-stock-details-1"></script>
   </body>
 </html>
 
