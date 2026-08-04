@@ -507,6 +507,14 @@
     target.innerHTML = Object.entries(labels).map(([key, label]) => `<span class="${modules?.[key] === "available" ? "available" : "unavailable"}">${label} ${modules?.[key] === "available" ? "已接入" : modules?.[key] === "agent" ? "AI整理" : "待接入"}</span>`).join("");
   }
 
+  function renderStockSources(sources) {
+    const section = document.getElementById("stockSourcesSection"); const target = document.getElementById("stockSources");
+    if (!section || !target) return;
+    const items = Array.isArray(sources) ? sources.filter((item) => item && item.url) : [];
+    section.hidden = !items.length;
+    target.innerHTML = items.map((item) => `<a class="source-card stock-source-card" href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer"><span>${escapeHtml(item.source_name || "公开来源")}</span><h3>${escapeHtml(item.title || "来源页面")}</h3><p>${escapeHtml(item.published_at || "数据时点未提供")}</p></a>`).join("");
+  }
+
   function renderStockReport(report) {
     const stock = report.stock || {};
     document.getElementById("reportTitle")?.replaceChildren(document.createTextNode(report.title || `${stock.stock_name || stock.stock_code || "个股"} 分析报告`));
@@ -531,6 +539,7 @@
     if (personalized) personalized.textContent = report.personalized_analysis || "请结合自身风险承受能力独立判断。";
     const sourceCount = document.getElementById("sourceCount");
     if (sourceCount) sourceCount.textContent = String((report.sources || []).length);
+    renderStockSources(report.sources);
   }
 
   function updateStockQuota(quota) {
@@ -1251,12 +1260,6 @@
   }
 
   function initOpenClawSearchLinks() {
-    const stockInput = document.getElementById("stockCode");
-    if (stockInput) {
-      renderSearchLinks("stockSearchLinks", `${stockInput.value || "A股"} 公告 新闻 舆情`);
-      stockInput.addEventListener("change", () => renderSearchLinks("stockSearchLinks", `${stockInput.value} 公告 新闻 舆情`));
-    }
-
     const askInput = document.getElementById("askInput");
     if (askInput) {
       renderSearchLinks("questionSearchLinks", askInput.value || "A股 财经 问答");

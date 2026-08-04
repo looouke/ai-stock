@@ -45,6 +45,10 @@ body::before {
 main { width: min(1180px, calc(100% - 32px)); margin: 0 auto; }
 .hero { min-height: calc(100vh - 68px); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.75fr); align-items: center; gap: clamp(24px, 5vw, 72px); padding: 54px 0 80px; }
 .hero:not(.stock-hero):not(.member-hero) { grid-template-columns: 1fr; min-height: auto; padding: 34px 0 36px; }
+.stock-hero { min-height: 300px; gap: clamp(28px, 4vw, 48px); padding: 32px 0; }
+.stock-hero .hero-copy { align-self: center; }
+.stock-hero .hero-copy h1 { margin: 6px 0 12px; }
+.stock-hero .hero-copy .lede { margin: 0; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
 .hero-carousel { position: relative; width: 100%; min-height: 360px; padding: clamp(26px, 5vw, 54px); border: 1px solid rgba(15, 118, 110, 0.16); border-radius: 8px; background: rgba(255, 255, 255, 0.55); overflow: hidden; }
 .hero-carousel::before { content: ""; position: absolute; inset: 0; background: linear-gradient(120deg, rgba(255,255,255,0.82), rgba(231,244,244,0.72)); z-index: 0; }
@@ -506,6 +510,8 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
 .summary-panel p, .report-card p, .plan-card p, .personal-note p, .source-card p, .helper-text { color: #344150; line-height: 1.72; }
 .report-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 16px; }
 .report-card, .plan-card, .source-card { min-height: 190px; padding: 20px; }
+.stock-source-card { min-height: 0; color: var(--ink); text-decoration: none; }
+.stock-source-card:hover { border-color: var(--teal); background: #f7fbfa; }
 .stock-workbench-row { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, .7fr); gap: 16px; margin-top: 16px; }
 .stock-chart-panel, .research-score-panel, .stock-insight-section { border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .stock-chart-panel, .research-score-panel { padding: 18px; }
