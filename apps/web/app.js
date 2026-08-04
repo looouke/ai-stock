@@ -1,6 +1,5 @@
 (function () {
   const CALENDAR_API_BASE = "http://127.0.0.1:8100/api/calendar";
-  const SEARCH_API_BASE = "http://127.0.0.1:8100/api/search";
   const MARKET_API_BASE = "http://127.0.0.1:8100/api/market";
   const AUTH_API_BASE = "http://127.0.0.1:8100/api/auth";
   const STOCK_ANALYSIS_API_BASE = "http://127.0.0.1:8100/api/stock-analysis";
@@ -1325,28 +1324,6 @@
     render();
   }
 
-  async function renderSearchLinks(containerId, query) {
-    const container = document.getElementById(containerId);
-    if (!container || !query) return;
-    try {
-      const data = await fetchJson(`${SEARCH_API_BASE}/links?query=${encodeURIComponent(query)}`);
-      const links = data.links || [];
-      container.innerHTML = links.map((item) => (
-        `<a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.label || item.title || item.url)}</a>`
-      )).join("");
-    } catch (error) {
-      container.innerHTML = "";
-    }
-  }
-
-  function initOpenClawSearchLinks() {
-    const askInput = document.getElementById("askInput");
-    if (askInput) {
-      renderSearchLinks("questionSearchLinks", askInput.value || "A股 财经 问答");
-      askInput.addEventListener("change", () => renderSearchLinks("questionSearchLinks", askInput.value));
-    }
-  }
-
   document.addEventListener("DOMContentLoaded", () => {
     initCalendarPage();
     initHomeCalendar();
@@ -1360,6 +1337,5 @@
     initMemberEntry();
     initMembershipPage();
     initGuessCard();
-    initOpenClawSearchLinks();
   });
 })();
