@@ -332,19 +332,19 @@ button[type="submit"] { min-height: 50px; font-size: 16px; }
 .calendar-command-bar > label { display: grid; flex: 0 0 150px; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 900; }
 .calendar-command-bar > label input { min-height: 42px; font-size: 14px; }
 .calendar-workflow-actions { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: end; gap: 8px; }
-.calendar-workflow-actions button, .calendar-scheduler-actions button { min-height: 42px; border: 1px solid #cfe1df; border-radius: 8px; padding: 0 13px; background: #f8fbfb; color: var(--teal-dark); font-size: 13px; font-weight: 900; cursor: pointer; }
-.calendar-workflow-actions button:first-child { border-color: var(--teal); background: var(--teal); color: #fff; }
+.calendar-workflow-actions button, .calendar-scheduler-actions button { min-height: 38px; border: 1px solid #cfe1df; border-radius: 8px; padding: 0 13px; background: #f8fbfb; color: var(--teal-dark); font-size: 13px; font-weight: 900; cursor: pointer; }
+.calendar-workflow-actions button:hover, .calendar-scheduler-actions button:hover { border-color: var(--teal); background: #edf8f6; }
 .calendar-scheduler-strip { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; align-items: center; gap: 16px; min-height: 58px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: #f8fbfb; }
 .calendar-scheduler-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-size: 13px; font-weight: 900; white-space: nowrap; }
 .calendar-scheduler-toggle input { width: 18px; height: 18px; accent-color: var(--teal); }
 .calendar-scheduler-info { display: flex; flex-wrap: wrap; gap: 4px 14px; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 800; line-height: 1.45; }
 .calendar-scheduler-info span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-scheduler-actions { display: flex; align-items: center; gap: 8px; }
-.calendar-scheduler-actions select { min-height: 42px; max-width: 164px; border-radius: 8px; font-size: 13px; }
+.calendar-scheduler-actions select { min-height: 38px; max-width: 164px; border-radius: 8px; font-size: 13px; }
 .calendar-scheduler-actions .status-badge { white-space: nowrap; }
-.calendar-stage-tabs { display: flex; gap: 4px; margin-top: 0; border-bottom: 1px solid var(--line); }
-.calendar-stage-tabs button { min-height: 38px; border: 0; border-bottom: 2px solid transparent; padding: 0 12px; background: transparent; color: var(--muted); font-weight: 900; cursor: pointer; }
-.calendar-stage-tabs button.active { border-bottom-color: var(--teal); color: var(--teal-dark); }
+.calendar-stage-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.calendar-stage-tabs button { min-height: 38px; border: 1px solid #cfe1df; border-radius: 8px; padding: 0 13px; background: #f8fbfb; color: var(--teal-dark); font-size: 13px; font-weight: 900; cursor: pointer; }
+.calendar-stage-tabs button:hover, .calendar-stage-tabs button.active { border-color: var(--teal); background: #edf8f6; color: var(--teal-dark); }
 .calendar-stage { padding-top: 2px; }
 .calendar-stage-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; }
 .calendar-stage-head p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
