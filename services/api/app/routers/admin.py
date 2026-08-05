@@ -3,6 +3,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from app.models.schemas import (
     AdminAgentSettings,
     AdminAgentStatus,
+    AdminCalendarSchedulerSettings,
     AdminMarketChartSettings,
     AdminMarketSchedulerSettings,
     AdminAgentTaskPromptResponse,
@@ -531,6 +532,17 @@ async def get_calendar_scheduler_status(
     from app.main import calendar_scheduler
 
     return calendar_scheduler.status()
+
+
+@router.put("/calendar/scheduler/settings")
+async def update_calendar_scheduler_settings(
+    payload: AdminCalendarSchedulerSettings,
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    from app.main import calendar_scheduler
+
+    return await calendar_scheduler.set_enabled(payload.enabled)
 
 
 @router.post("/calendar/scheduler/run")

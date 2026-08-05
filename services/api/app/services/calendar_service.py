@@ -334,7 +334,11 @@ class CalendarService:
                 continue
             data = event.model_dump()
             data["source_name"] = self._normalize_review_source_name(data.get("source_name"))
-            data["source_quality"] = self._infer_source_quality(data.get("source_name"), data.get("source_url"))
+            data["source_quality"] = (
+                self._infer_source_quality(data.get("source_name"), data.get("source_url"))
+                if data.get("source_url")
+                else "unverified"
+            )
             self._review_pool[event.id] = AdminCalendarNewsItem(
                 **data,
                 item_kind="news",
@@ -435,9 +439,13 @@ class CalendarService:
 
     def publish_items(self, payload: AdminCalendarBulkAction) -> AdminCalendarActionResponse:
         affected = 0
+        skipped_news = 0
         for item_id in payload.ids:
             item = self._review_pool.get(item_id)
             if not item:
+                continue
+            if item.item_kind != "event":
+                skipped_news += 1
                 continue
             data = item.model_dump()
             data["status"] = "published"
@@ -447,7 +455,10 @@ class CalendarService:
             self._published_ids_by_date.setdefault(item.date, set()).add(item_id)
             affected += 1
         self._save_store()
-        return AdminCalendarActionResponse(status="ok", affected=affected, message="已批量上架")
+        message = "已批量上架"
+        if skipped_news:
+            message = "原始新闻不能直接上架，请先生成日历事件"
+        return AdminCalendarActionResponse(status="ok", affected=affected, message=message)
 
     def unpublish_items(self, payload: AdminCalendarBulkAction) -> AdminCalendarActionResponse:
         affected = 0
@@ -480,8 +491,6 @@ class CalendarService:
         response = await self.collect_for_review(event_date)
         collection_settings = self._collection_settings
         pool = [item for item in response.items if item.item_kind == "event"]
-        if not pool:
-            pool = response.items
         candidates = [
             item
             for item in pool
@@ -492,6 +501,8 @@ class CalendarService:
             and self._source_quality_rank(item.source_quality) >= self._source_quality_rank(collection_settings.min_source_quality)
             and len(item.title.strip()) >= collection_settings.min_title_length
         ][: collection_settings.auto_review_limit]
+        if not candidates:
+            return AdminCalendarActionResponse(status="ok", affected=0, message="暂无符合自动审核条件的日历事件")
         return self.publish_items(AdminCalendarBulkAction(ids=[item.id for item in candidates]))
 
     async def generate_summary(self, event_date: str) -> CalendarSummary:

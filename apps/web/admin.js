@@ -5,6 +5,7 @@
   let latestAIContent = [];
   let latestTaskPrompts = [];
   let activeAdminView = "agent";
+  let activeCalendarTab = "news";
 
   const $ = (selector) => document.querySelector(selector);
 
@@ -66,6 +67,20 @@
     }
     if (activeAdminView === "member") { loadMemberOperations(); loadMarketActivityHistory(); }
     if (updateHash) history.replaceState(null, "", `#${activeAdminView}`);
+  }
+
+  function activateCalendarTab(tab) {
+    activeCalendarTab = tab === "events" ? "events" : "news";
+    document.querySelectorAll("[data-calendar-tab]").forEach((button) => {
+      const isActive = button.dataset.calendarTab === activeCalendarTab;
+      button.classList.toggle("active", isActive);
+      button.setAttribute("aria-selected", String(isActive));
+    });
+    document.querySelectorAll("[data-calendar-stage]").forEach((stage) => {
+      stage.hidden = stage.dataset.calendarStage !== activeCalendarTab;
+    });
+    if (activeCalendarTab === "events") loadEvents();
+    else loadItems();
   }
 
   const statusLabel = {
@@ -247,7 +262,7 @@
   }
 
   function eventFilters() {
-    const params = new URLSearchParams({ date: $("#adminCalendarEventDate")?.value.trim() || getDateValue() });
+    const params = new URLSearchParams({ date: getDateValue() });
     const status = $("#adminCalendarEventStatusFilter")?.value;
     const query = $("#adminCalendarEventQuery")?.value.trim();
     if (status) params.set("status", status);
@@ -335,6 +350,8 @@
   function renderFixedPageSources(sources = []) {
     const list = $("#fixedPageSourceList");
     if (!list) return;
+    const summary = $("#fixedPageSourceSummary");
+    if (summary) summary.textContent = `${sources.length} 个来源`;
     if (!sources.length) {
       list.innerHTML = '<div class="loading-line">暂无指定网页来源。点击“新增指定网页来源”后填写栏目页、专题页、公告列表页或单篇文章 URL。</div>';
       return;
@@ -509,16 +526,18 @@
       ? `最近成功：${status.last_success}`
       : "最近状态：尚未执行";
     info.innerHTML = `
-      <span>早上自动采集：${escapeHtml(schedule.morning_collect || "--")}</span>
-      <span>午间补采：${escapeHtml(schedule.midday_collect || "--")}</span>
-      <span>晚上次日预览：${escapeHtml(schedule.evening_preview || "--")}</span>
+      <span>早采：${escapeHtml(schedule.morning_collect || "--")}</span>
+      <span>午补：${escapeHtml(schedule.midday_collect || "--")}</span>
+      <span>次日预览：${escapeHtml(schedule.evening_preview || "--")}</span>
       <span>${escapeHtml(lastStatus)}</span>
     `;
+    const toggle = $("#adminCalendarSchedulerEnabled");
+    if (toggle) toggle.checked = Boolean(status.enabled);
     setSchedulerStatus(status.running ? "运行中" : status.enabled ? "已启用" : "未启用");
   }
 
   async function loadSchedulerStatus() {
-    if (!$("#schedulerSettings")) return;
+    if (!$("#adminSchedulerInfo")) return;
     setSchedulerStatus("读取中");
     try {
       const status = await request("/calendar/scheduler/status");
@@ -537,6 +556,20 @@
       await loadEvents();
     } catch (error) {
       setSchedulerStatus("执行失败");
+    }
+  }
+
+  async function updateCalendarSchedulerEnabled(enabled) {
+    setSchedulerStatus("保存中");
+    try {
+      const status = await request("/calendar/scheduler/settings", {
+        method: "PUT",
+        body: JSON.stringify({ enabled })
+      });
+      renderSchedulerStatus(status);
+    } catch (error) {
+      setSchedulerStatus("保存失败");
+      await loadSchedulerStatus();
     }
   }
 
@@ -775,19 +808,18 @@
         </div>
         <div class="admin-news-meta">
           <strong>${escapeHtml(displayReviewItemSource(item))}</strong>
-          <span class="admin-status ${escapeHtml(item.item_kind === "event" ? "published" : "")}">${escapeHtml(item.item_kind === "event" ? "日历事件" : "原始新闻")}</span>
           <span class="admin-status ${escapeHtml(item.status)}">${escapeHtml(statusLabel[item.status] || item.status)}</span>
+          <span>${escapeHtml(sourceQualityLabel(item.source_quality))}</span>
           <span>${escapeHtml(item.date)} ${escapeHtml(item.time)}</span>
           <span>${escapeHtml((item.tags || []).join(" / "))}</span>
         </div>
         <div class="admin-row-actions">
-          <button type="button" data-admin-save="${escapeHtml(item.id)}">保存</button>
-          <button type="button" data-admin-publish="${escapeHtml(item.id)}">上架</button>
-          <button type="button" data-admin-unpublish="${escapeHtml(item.id)}">下架</button>
+          <button type="button" data-admin-save="${escapeHtml(item.id)}" disabled>保存修改</button>
           <button class="danger-button" type="button" data-admin-delete="${escapeHtml(item.id)}">删除</button>
         </div>
       </article>
     `).join("");
+    list.querySelectorAll("[data-field]").forEach((field) => { field.dataset.initialValue = field.value; });
     updateCalendarSelectAllState();
   }
 
@@ -860,13 +892,14 @@
           <span>${escapeHtml((item.tags || []).join(" / "))}</span>
         </div>
         <div class="admin-row-actions">
-          <button type="button" data-event-save="${escapeHtml(item.id)}">保存</button>
+          <button type="button" data-event-save="${escapeHtml(item.id)}" disabled>保存修改</button>
           <button type="button" data-event-publish="${escapeHtml(item.id)}">上架</button>
           <button type="button" data-event-unpublish="${escapeHtml(item.id)}">下架</button>
           <button class="danger-button" type="button" data-event-delete="${escapeHtml(item.id)}">删除</button>
         </div>
       </article>
     `).join("");
+    list.querySelectorAll("[data-event-field]").forEach((field) => { field.dataset.initialValue = field.value; });
     updateCalendarEventSelectAllState();
   }
 
@@ -1186,30 +1219,16 @@
     await request(`/calendar/events/extract?${params.toString()}`, { method: "POST" });
     await loadItems();
     await loadEvents();
-  }
-
-  async function extractEventsOnly() {
-    setEventStatus("生成中");
-    const params = new URLSearchParams({ date: $("#adminCalendarEventDate")?.value.trim() || getDateValue() });
-    await request(`/calendar/events/extract?${params.toString()}`, { method: "POST" });
-    await loadEvents();
+    activateCalendarTab("events");
   }
 
   async function autoReview() {
-    setStatus("自动审核中");
-    const params = new URLSearchParams({ date: getDateValue() });
-    const result = await request(`/calendar/auto-review?${params.toString()}`, { method: "POST" });
-    setStatus(result.message);
-    await loadItems();
-    await loadEvents();
-  }
-
-  async function autoReviewEvents() {
     setEventStatus("自动审核中");
-    const params = new URLSearchParams({ date: $("#adminCalendarEventDate")?.value.trim() || getDateValue() });
+    const params = new URLSearchParams({ date: getDateValue() });
     const result = await request(`/calendar/auto-review?${params.toString()}`, { method: "POST" });
     setEventStatus(result.message);
     await loadEvents();
+    activateCalendarTab("events");
   }
 
   async function generateSummary() {
@@ -1293,6 +1312,13 @@
     await loadEvents();
   }
 
+  function updateRowSaveState(row, fieldSelector, buttonSelector) {
+    const fields = Array.from(row.querySelectorAll(fieldSelector));
+    const changed = fields.some((field) => String(field.value) !== String(field.dataset.initialValue ?? ""));
+    const button = row.querySelector(buttonSelector);
+    if (button) button.disabled = !changed;
+  }
+
   function bindEvents() {
     ensureMarketSchedulerToggle();
     document.querySelectorAll("[data-admin-view]").forEach((button) => {
@@ -1302,12 +1328,8 @@
     $("#adminExtractCalendarEvents")?.addEventListener("click", extractCalendarEvents);
     $("#adminAutoReview")?.addEventListener("click", autoReview);
     $("#adminGenerateSummary")?.addEventListener("click", generateSummary);
-    $("#adminPublishSelected")?.addEventListener("click", () => bulkAction("publish", selectedIds()));
-    $("#adminUnpublishSelected")?.addEventListener("click", () => bulkAction("unpublish", selectedIds()));
     $("#adminDeleteSelected")?.addEventListener("click", () => bulkAction("delete", selectedIds()));
     $("#adminRefreshCalendar")?.addEventListener("click", loadItems);
-    $("#adminExtractEventsOnly")?.addEventListener("click", extractEventsOnly);
-    $("#adminAutoReviewEvents")?.addEventListener("click", autoReviewEvents);
     $("#adminPublishSelectedEvents")?.addEventListener("click", () => eventBulkAction("publish", selectedEventIds()));
     $("#adminUnpublishSelectedEvents")?.addEventListener("click", () => eventBulkAction("unpublish", selectedEventIds()));
     $("#adminDeleteSelectedEvents")?.addEventListener("click", () => eventBulkAction("delete", selectedEventIds()));
@@ -1334,10 +1356,14 @@
       if (card) card.remove();
       if (!document.querySelector("[data-fixed-page-source]")) renderFixedPageSources([]);
     });
-    $("#adminReloadScheduler")?.addEventListener("click", loadSchedulerStatus);
-    $("#adminRunMorningCollect")?.addEventListener("click", () => runSchedulerJob("morning_collect"));
-    $("#adminRunMiddayCollect")?.addEventListener("click", () => runSchedulerJob("midday_collect"));
-    $("#adminRunEveningPreview")?.addEventListener("click", () => runSchedulerJob("evening_preview"));
+    $("#adminRunCalendarScheduler")?.addEventListener("click", () => runSchedulerJob($("#adminCalendarSchedulerRun")?.value || "morning_collect"));
+    $("#adminCalendarSchedulerEnabled")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement) updateCalendarSchedulerEnabled(target.checked);
+    });
+    document.querySelectorAll("[data-calendar-tab]").forEach((button) => {
+      button.addEventListener("click", () => activateCalendarTab(button.dataset.calendarTab));
+    });
     $("#adminSaveAgentSettings")?.addEventListener("click", saveAgentSettings);
     $("#adminReloadAgentSettings")?.addEventListener("click", loadAgentSettings);
     $("#adminCheckAgent")?.addEventListener("click", checkAgentStatus);
@@ -1374,8 +1400,6 @@
     $("#adminCalendarStatusFilter")?.addEventListener("change", loadItems);
     $("#adminCalendarSourceFilter")?.addEventListener("change", loadItems);
     $("#adminCalendarDate")?.addEventListener("change", () => {
-      const eventDate = $("#adminCalendarEventDate");
-      if (eventDate) eventDate.value = getDateValue();
       loadItems();
       loadEvents();
     });
@@ -1386,7 +1410,6 @@
     $("#adminRefreshMarketActivity")?.addEventListener("click", loadMarketActivityHistory);
     $("#adminStockJobStatusFilter")?.addEventListener("change", loadStockJobs);
     $("#adminCalendarEventStatusFilter")?.addEventListener("change", loadEvents);
-    $("#adminCalendarEventDate")?.addEventListener("change", loadEvents);
     $("#adminCalendarQuery")?.addEventListener("keydown", (event) => {
       if (event.key === "Enter") loadItems();
     });
@@ -1398,20 +1421,24 @@
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       const saveId = target.dataset.adminSave;
-      const publishId = target.dataset.adminPublish;
-      const unpublishId = target.dataset.adminUnpublish;
       const deleteId = target.dataset.adminDelete;
       if (saveId) await saveItem(saveId);
-      if (publishId) await bulkAction("publish", [publishId]);
-      if (unpublishId) await bulkAction("unpublish", [unpublishId]);
       if (deleteId) await bulkAction("delete", [deleteId]);
     });
 
-    $("#adminCalendarList")?.addEventListener("change", (event) => {
+    $("#adminCalendarList")?.addEventListener("input", (event) => {
       const target = event.target;
       if (target instanceof HTMLInputElement && target.matches("[data-admin-news-check]")) {
         updateCalendarSelectAllState();
       }
+      const row = target instanceof HTMLElement ? target.closest("[data-admin-news-id]") : null;
+      if (row) updateRowSaveState(row, "[data-field]", "[data-admin-save]");
+    });
+    $("#adminCalendarList")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.matches("[data-admin-news-check]")) updateCalendarSelectAllState();
+      const row = target instanceof HTMLElement ? target.closest("[data-admin-news-id]") : null;
+      if (row) updateRowSaveState(row, "[data-field]", "[data-admin-save]");
     });
 
     $("#adminCalendarEventList")?.addEventListener("click", async (event) => {
@@ -1427,11 +1454,19 @@
       if (deleteId) await eventBulkAction("delete", [deleteId]);
     });
 
-    $("#adminCalendarEventList")?.addEventListener("change", (event) => {
+    $("#adminCalendarEventList")?.addEventListener("input", (event) => {
       const target = event.target;
       if (target instanceof HTMLInputElement && target.matches("[data-admin-event-check]")) {
         updateCalendarEventSelectAllState();
       }
+      const row = target instanceof HTMLElement ? target.closest("[data-admin-event-id]") : null;
+      if (row) updateRowSaveState(row, "[data-event-field]", "[data-event-save]");
+    });
+    $("#adminCalendarEventList")?.addEventListener("change", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement && target.matches("[data-admin-event-check]")) updateCalendarEventSelectAllState();
+      const row = target instanceof HTMLElement ? target.closest("[data-admin-event-id]") : null;
+      if (row) updateRowSaveState(row, "[data-event-field]", "[data-event-save]");
     });
 
     $("#adminAIContentList")?.addEventListener("click", async (event) => {
@@ -1459,10 +1494,6 @@
     const dateInput = $("#adminCalendarDate");
     if (dateInput && (!dateInput.value || dateInput.value === "2026-06-15")) {
       dateInput.value = todayKey();
-    }
-    const eventDateInput = $("#adminCalendarEventDate");
-    if (eventDateInput && (!eventDateInput.value || eventDateInput.value === "2026-06-15")) {
-      eventDateInput.value = dateInput?.value || todayKey();
     }
     bindEvents();
     const initialView = window.location.hash.slice(1);

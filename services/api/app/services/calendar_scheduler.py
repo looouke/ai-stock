@@ -21,9 +21,11 @@ class CalendarScheduler:
         self._lock = asyncio.Lock()
         self._last_error: str = ""
         self._last_success: str = ""
+        state = self._load_state()
+        self._enabled = bool(state.get("enabled", settings.calendar_scheduler_enabled))
 
     def start(self) -> None:
-        if not settings.calendar_scheduler_enabled or self._task:
+        if not self._enabled or self._task:
             return
         self._stop_event = asyncio.Event()
         self._task = asyncio.create_task(self._run_loop())
@@ -36,10 +38,22 @@ class CalendarScheduler:
         self._task = None
         self._stop_event = None
 
+    async def set_enabled(self, enabled: bool) -> dict[str, object]:
+        self._enabled = bool(enabled)
+        state = self._load_state()
+        state["enabled"] = self._enabled
+        self._save_state(state)
+        if self._enabled:
+            self.start()
+        else:
+            await self.stop()
+        return self.status()
+
     def status(self) -> dict[str, object]:
         state = self._load_state()
         return {
-            "enabled": settings.calendar_scheduler_enabled,
+            "enabled": self._enabled,
+            "configured_enabled": settings.calendar_scheduler_enabled,
             "running": self._task is not None and not self._task.done(),
             "timezone": "Asia/Shanghai",
             "schedule": {

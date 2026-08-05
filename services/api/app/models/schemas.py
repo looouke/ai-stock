@@ -238,6 +238,10 @@ class AdminMarketSchedulerSettings(BaseModel):
     enabled: bool
 
 
+class AdminCalendarSchedulerSettings(BaseModel):
+    enabled: bool
+
+
 class AdminMarketChartSettings(BaseModel):
     provider: str = "eastmoney"
     cache_seconds: int = Field(default=300, ge=30, le=3600)
