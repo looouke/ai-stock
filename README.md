@@ -169,7 +169,7 @@ OpenClaw 可以直接返回上述 JSON，也可以包在 `data` / `result` / `ou
 
 ```text
 GET /api/admin/openclaw/status
-Header: X-Admin-Token: dev-admin
+后台接口默认使用管理员登录后的 HTTP-only 会话 Cookie。仅在本地显式设置 `ADMIN_LEGACY_TOKEN` 时，运维脚本才可通过 `X-Admin-Token` 调用后台接口。
 ```
 
 如果 OpenClaw 暂时不可用，报告和问答会自动回退到本地 mock provider，避免前台功能中断。

@@ -69,11 +69,17 @@ class QuestionRequest(BaseModel):
     question: str = Field(min_length=2, max_length=1000)
 
 
+class RegistrationRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=6, max_length=128)
+    referral_code: str = Field(default="", max_length=64)
+
+
 class QuestionResponse(BaseModel):
     answer_id: str
     status: str
     answer: str
-    remaining_today: int
+    remaining_today: int | None
     disclaimer: str
     compliance_status: str
 
@@ -108,6 +114,29 @@ class MemberExchangeRulesUpdate(BaseModel):
 
 class MemberRedeemRequest(BaseModel):
     feature: str = Field(pattern="^(stock|question|screening)$")
+
+
+class CardCodeRedeemRequest(BaseModel):
+    code: str = Field(min_length=8, max_length=80)
+
+
+class MembershipPlanUpdate(BaseModel):
+    plan_id: str = Field(pattern="^(monthly|quarterly|yearly)$")
+    enabled: bool
+
+
+class MembershipPlansUpdate(BaseModel):
+    plans: list[MembershipPlanUpdate] = Field(default_factory=list)
+
+
+class CardCodeBatchCreate(BaseModel):
+    plan_id: str = Field(pattern="^(monthly|quarterly|yearly)$")
+    quantity: int = Field(ge=1, le=10000)
+    note: str = Field(default="", max_length=500)
+
+
+class CardCodeDisableRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
 
 
 class MarketGuessPredictionRequest(BaseModel):
@@ -157,6 +186,9 @@ class CalendarEvent(BaseModel):
     source_quality: str = "aggregated"
     source_name: str
     source_url: str | None = None
+    collection_channel: str = ""
+    evidence_source_name: str | None = None
+    collection_run_id: str | None = None
     tags: list[str] = Field(default_factory=list)
 
 
@@ -172,6 +204,10 @@ class AdminCalendarNewsResponse(BaseModel):
     date: str
     count: int
     items: list[AdminCalendarNewsItem] = Field(default_factory=list)
+    diagnostics: list[str] = Field(default_factory=list)
+    collection_run_id: str | None = None
+    enabled_channels: list[str] = Field(default_factory=list)
+    channel_results: list[dict[str, object]] = Field(default_factory=list)
 
 
 class AdminCalendarNewsUpdate(BaseModel):
@@ -201,14 +237,17 @@ class AdminCalendarActionResponse(BaseModel):
 
 class AdminAgentSettings(BaseModel):
     enabled: bool = False
-    provider: str = "openclaw"
+    provider: str = "http_task"
+    protocol: str = "json_http"
     endpoint: str = ""
+    command: str = ""
+    model: str = ""
     api_key: str = ""
     timeout_seconds: int = Field(default=90, ge=5, le=300)
     calendar_collect_task: str = "calendar_news_collect"
     calendar_summary_task: str = "calendar_summary_generate"
     market_analysis_task: str = "market_analysis"
-    stock_analysis_task: str = "stock_analysis_report"
+    stock_analysis_task: str = "stock_research_generate"
     question_answer_task: str = "financial_question_answer"
     stock_screening_task: str = "stock_screening"
 
@@ -244,10 +283,13 @@ class AdminCalendarSchedulerSettings(BaseModel):
 
 class AdminMarketChartSettings(BaseModel):
     provider: str = "eastmoney"
+    stock_research_provider: str = "tushare"
+    mcp_source: str = "investoday"
     cache_seconds: int = Field(default=300, ge=30, le=3600)
     intraday_cache_seconds: int = Field(default=60, ge=15, le=600)
     tushare_token: str | None = Field(default=None, max_length=256)
     stock_public_fallback_enabled: bool = True
+    stock_a_data_fallback_enabled: bool = True
 
 
 class AdminAIContentItem(BaseModel):

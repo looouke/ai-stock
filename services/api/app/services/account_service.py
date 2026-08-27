@@ -15,14 +15,21 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 
 
-FEATURES = ("stock", "question", "screening")
-FREE_LIMITS = {"stock": 3, "question": 1, "screening": 1}
-PAID_LIMITS = {"stock": 10, "question": 5, "screening": 5}
+FEATURES = ("stock", "question", "screening", "master_review")
+FREE_LIMITS = {"screening": 0}
+FREE_REGISTRATION_GRANTS = {"stock": 3, "question": 3}
+PAID_LIMITS = {"stock": 5, "question": 5, "screening": 5, "master_review": 3}
+MEMBERSHIP_PLANS = {
+    "monthly": {"name": "月卡", "price_fen": 6800, "duration_days": 30},
+    "quarterly": {"name": "季卡", "price_fen": 18800, "duration_days": 90},
+    "yearly": {"name": "年卡", "price_fen": 72800, "duration_days": 365},
+}
 DEFAULT_RULES = {
-    "stock": {"enabled": True, "cost": 100, "units": 1},
-    "question": {"enabled": True, "cost": 50, "units": 1},
+    "stock": {"enabled": True, "cost": 10, "units": 1},
+    "question": {"enabled": True, "cost": 10, "units": 1},
     "screening": {"enabled": True, "cost": 80, "units": 1},
 }
+REFERRAL_REWARD_POINTS = 20
 
 
 class AccountService:
@@ -32,6 +39,7 @@ class AccountService:
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._pending_card_exports: dict[str, tuple[datetime, list[str]]] = {}
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -39,7 +47,7 @@ class AccountService:
             self._conn.executescript("""
                 CREATE TABLE IF NOT EXISTS users (
                     id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
-                    is_paid INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+                    is_paid INTEGER NOT NULL DEFAULT 0, is_admin INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL,
@@ -75,9 +83,47 @@ class AccountService:
                     event_key TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL,
                     balance_after INTEGER NOT NULL, created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS stock_personalization_trials (
+                    user_id TEXT PRIMARY KEY, used_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS registration_benefits (
+                    user_id TEXT NOT NULL, feature TEXT NOT NULL, granted INTEGER NOT NULL,
+                    used INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, feature)
+                );
+                CREATE TABLE IF NOT EXISTS referrals (
+                    id TEXT PRIMARY KEY, referrer_user_id TEXT NOT NULL, referred_user_id TEXT NOT NULL UNIQUE,
+                    referral_code TEXT NOT NULL, referrer_points INTEGER NOT NULL, referred_points INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'awarded', created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_user_id, created_at DESC);
+                CREATE TABLE IF NOT EXISTS registration_attempts (
+                    actor_key TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS app_migrations (key TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS membership_plans (
+                    plan_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, price_fen INTEGER NOT NULL,
+                    duration_days INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS card_code_batches (
+                    id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, quantity INTEGER NOT NULL, expires_at TEXT NOT NULL,
+                    note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, exported_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS card_codes (
+                    id TEXT PRIMARY KEY, code_hash TEXT UNIQUE NOT NULL, masked_code TEXT NOT NULL,
+                    plan_id TEXT NOT NULL, batch_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
+                    expires_at TEXT NOT NULL, redeemed_by TEXT, redeemed_at TEXT, redeemed_expires_at TEXT,
+                    disabled_reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS card_redemption_attempts (
+                    actor_key TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0,
+                    locked_until TEXT, updated_at TEXT NOT NULL
+                );
             """)
             columns = {row[1] for row in self._conn.execute("PRAGMA table_info(users)").fetchall()}
             additions = {
+                "is_admin": "INTEGER NOT NULL DEFAULT 0",
                 "member_status": "TEXT NOT NULL DEFAULT 'free'",
                 "member_started_at": "TEXT",
                 "member_expires_at": "TEXT",
@@ -85,16 +131,29 @@ class AccountService:
                 "points": "INTEGER NOT NULL DEFAULT 0",
                 "last_login_at": "TEXT",
                 "last_active_at": "TEXT",
+                "referral_code": "TEXT",
             }
             for name, definition in additions.items():
                 if name not in columns:
                     self._conn.execute(f"ALTER TABLE users ADD COLUMN {name} {definition}")
+            self._conn.execute("UPDATE users SET is_admin = 1 WHERE lower(email) = ?", ("10759084@qq.com",))
             now = self._now().isoformat()
+            self._conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code IS NOT NULL")
             for feature, rule in DEFAULT_RULES.items():
                 self._conn.execute(
                     "INSERT OR IGNORE INTO exchange_rules VALUES (?, ?, ?, ?, ?)",
                     (feature, int(rule["enabled"]), rule["cost"], rule["units"], now),
                 )
+            for plan_id, plan in MEMBERSHIP_PLANS.items():
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO membership_plans VALUES (?, ?, ?, ?, 1, ?)",
+                    (plan_id, plan["name"], plan["price_fen"], plan["duration_days"], now),
+                )
+            migrated = self._conn.execute("SELECT 1 FROM app_migrations WHERE key='referral_exchange_defaults_v1'").fetchone()
+            if not migrated:
+                for feature in ("stock", "question"):
+                    self._conn.execute("UPDATE exchange_rules SET cost=10,units=1,updated_at=? WHERE feature=?", (now, feature))
+                self._conn.execute("INSERT INTO app_migrations VALUES ('referral_exchange_defaults_v1', ?)", (now,))
             self._conn.commit()
 
     @staticmethod
@@ -122,23 +181,91 @@ class AccountService:
 
     def _user_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         expires = row["member_expires_at"]
+        is_admin = bool(row["is_admin"])
         paid = bool(row["is_paid"]) and row["member_status"] == "paid" and (not expires or expires > self._now().isoformat())
         if bool(row["is_paid"]) and not paid and row["member_status"] != "suspended":
             self._conn.execute("UPDATE users SET is_paid = 0, member_status = 'free' WHERE id = ?", (row["id"],))
             self._conn.commit()
-        return {"id": row["id"], "email": row["email"], "is_paid": paid, "member_status": "suspended" if row["member_status"] == "suspended" else ("paid" if paid else "free"), "member_started_at": row["member_started_at"], "member_expires_at": expires, "points": int(row["points"] or 0), "created_at": row["created_at"], "last_login_at": row["last_login_at"], "last_active_at": row["last_active_at"], "admin_note": row["admin_note"] or ""}
+        referral_code = self._ensure_referral_code(row["id"], row["referral_code"])
+        referral = self._conn.execute("SELECT COUNT(*) AS invite_count,COALESCE(SUM(referrer_points),0) AS reward_points FROM referrals WHERE referrer_user_id=? AND status='awarded'", (row["id"],)).fetchone()
+        return {"id": row["id"], "email": row["email"], "is_paid": paid or is_admin, "is_admin": is_admin, "member_status": "suspended" if row["member_status"] == "suspended" else ("paid" if paid else "free"), "member_started_at": row["member_started_at"], "member_expires_at": expires, "points": int(row["points"] or 0), "created_at": row["created_at"], "last_login_at": row["last_login_at"], "last_active_at": row["last_active_at"], "admin_note": row["admin_note"] or "", "referral_code": referral_code, "referral_count": int(referral["invite_count"] or 0), "referral_reward_points": int(referral["reward_points"] or 0)}
 
-    def register(self, email: str, password: str) -> tuple[dict[str, Any], str]:
+    @staticmethod
+    def _normalize_referral_code(value: str) -> str:
+        return "".join(char for char in str(value).upper() if char.isalnum())
+
+    def _new_referral_code(self) -> str:
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        payload = "".join(secrets.choice(alphabet) for _ in range(12))
+        return "ZYINV" + payload
+
+    def _ensure_referral_code(self, user_id: str, existing: str | None = None) -> str:
+        if existing:
+            return str(existing)
+        while True:
+            code = self._new_referral_code()
+            try:
+                self._conn.execute("UPDATE users SET referral_code=? WHERE id=? AND referral_code IS NULL", (code, user_id))
+                return code
+            except sqlite3.IntegrityError:
+                continue
+
+    def _registration_allowed(self, actor_keys: list[str]) -> bool:
+        now = self._now().isoformat()
+        for actor_key in actor_keys:
+            row = self._conn.execute("SELECT locked_until FROM registration_attempts WHERE actor_key=?", (actor_key,)).fetchone()
+            if row and row["locked_until"] and row["locked_until"] > now:
+                return False
+        return True
+
+    def _record_registration_failure(self, actor_keys: list[str]) -> None:
+        now = self._now()
+        for actor_key in actor_keys:
+            row = self._conn.execute("SELECT failures FROM registration_attempts WHERE actor_key=?", (actor_key,)).fetchone()
+            failures = (int(row["failures"]) if row else 0) + 1
+            locked_until = (now + timedelta(minutes=15)).isoformat() if failures >= 6 else None
+            self._conn.execute("INSERT INTO registration_attempts VALUES (?,?,?,?) ON CONFLICT(actor_key) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until,updated_at=excluded.updated_at", (actor_key, 0 if locked_until else failures, locked_until, now.isoformat()))
+
+    def _award_referral_points(self, user_id: str, delta: int, note: str, created_at: str) -> None:
+        row = self._conn.execute("SELECT points FROM users WHERE id=?", (user_id,)).fetchone()
+        if not row:
+            raise KeyError(user_id)
+        balance = int(row["points"] or 0) + delta
+        self._conn.execute("UPDATE users SET points=? WHERE id=?", (balance, user_id))
+        self._conn.execute("INSERT INTO point_ledger VALUES (?,?,?,?,?,?,?)", (str(uuid4()), user_id, delta, balance, "referral_reward", note, created_at))
+
+    def register(self, email: str, password: str, referral_code: str = "", source_ip: str = "") -> tuple[dict[str, Any], str]:
         normalized = email.strip().lower()
         if "@" not in normalized or len(password) < 6:
             raise ValueError("邮箱格式或密码长度无效")
         now = self._now().isoformat()
+        referral = self._normalize_referral_code(referral_code)
+        actor_keys = [f"email:{normalized}", f"ip:{source_ip or 'unknown'}"]
         with self._lock:
+            if not self._registration_allowed(actor_keys):
+                raise ValueError("注册尝试过于频繁，请稍后重试")
+            referrer = None
+            if referral:
+                referrer = self._conn.execute("SELECT * FROM users WHERE referral_code=?", (referral,)).fetchone()
+                if not referrer or referrer["member_status"] == "suspended" or referrer["email"] == normalized:
+                    self._record_registration_failure(actor_keys); self._conn.commit()
+                    raise ValueError("邀请码无效，请核对后重试")
             user_id = str(uuid4())
             try:
                 self._conn.execute("INSERT INTO users (id,email,password_hash,is_paid,created_at,member_status,points,last_login_at,last_active_at) VALUES (?,?,?,?,?,?,?,?,?)", (user_id, normalized, self._hash_password(password), 0, now, "free", 0, now, now))
+                self._ensure_referral_code(user_id)
+                if referrer:
+                    self._conn.execute("INSERT INTO referrals VALUES (?,?,?,?,?,?,?,?)", (str(uuid4()), referrer["id"], user_id, referral, REFERRAL_REWARD_POINTS, REFERRAL_REWARD_POINTS, "awarded", now))
+                    self._award_referral_points(referrer["id"], REFERRAL_REWARD_POINTS, "邀请新会员注册奖励", now)
+                    self._award_referral_points(user_id, REFERRAL_REWARD_POINTS, "受邀注册奖励", now)
+                    self._audit(referrer["id"], "referral_reward", "", str(REFERRAL_REWARD_POINTS), f"邀请码 {referral}", "system")
+                    self._audit(user_id, "referral_reward", "", str(REFERRAL_REWARD_POINTS), f"使用邀请码 {referral}", "system")
+                for actor_key in actor_keys:
+                    self._conn.execute("DELETE FROM registration_attempts WHERE actor_key=?", (actor_key,))
                 self._conn.commit()
             except sqlite3.IntegrityError as exc:
+                self._conn.rollback()
+                self._record_registration_failure(actor_keys); self._conn.commit()
                 raise ValueError("该邮箱已注册") from exc
         return self.get_user(user_id), self.create_session(user_id)
 
@@ -171,7 +298,9 @@ class AccountService:
         with self._lock:
             row = self._conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             if not row: raise KeyError(user_id)
-            return self._user_dict(row)
+            user = self._user_dict(row)
+            self._conn.commit()
+            return user
 
     def current_user(self, token: str | None) -> dict[str, Any]:
         if not token: raise HTTPException(status_code=401, detail="请先登录")
@@ -184,35 +313,301 @@ class AccountService:
             return user
 
     def entitlements(self, user: dict[str, Any]) -> dict[str, Any]:
+        if user.get("is_admin"):
+            return {feature: {"daily_limit": None, "used_today": 0, "remaining_today": None, "bonus_today": 0, "quota_type": "unlimited", "unlimited": True, "is_admin": True} for feature in FEATURES}
         today = self._now().date().isoformat(); result = {}
         with self._lock:
             for feature in FEATURES:
+                if not user["is_paid"] and feature in FREE_REGISTRATION_GRANTS:
+                    granted = FREE_REGISTRATION_GRANTS[feature]
+                    now = self._now().isoformat()
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO registration_benefits (user_id,feature,granted,used,created_at,updated_at) VALUES (?,?,?,0,?,?)",
+                        (user["id"], feature, granted, now, now),
+                    )
+                    row = self._conn.execute("SELECT granted,used FROM registration_benefits WHERE user_id=? AND feature=?", (user["id"], feature)).fetchone()
+                    used = int(row["used"])
+                    result[feature] = {"daily_limit": None, "used_today": used, "remaining_today": max(0, int(row["granted"]) - used), "bonus_today": 0, "quota_type": "lifetime", "granted": int(row["granted"])}
+                    continue
                 row = self._conn.execute("SELECT used, bonus FROM benefit_usage WHERE user_id=? AND usage_date=? AND feature=?", (user["id"], today, feature)).fetchone()
                 used, bonus = (int(row["used"]), int(row["bonus"])) if row else (0, 0)
-                limit = (PAID_LIMITS if user["is_paid"] else FREE_LIMITS)[feature] + bonus
-                result[feature] = {"daily_limit": limit, "used_today": used, "remaining_today": max(0, limit - used), "bonus_today": bonus}
+                limit = (PAID_LIMITS if user["is_paid"] else FREE_LIMITS).get(feature, 0) + bonus
+                result[feature] = {"daily_limit": limit, "used_today": used, "remaining_today": max(0, limit - used), "bonus_today": bonus, "quota_type": "daily"}
+            self._conn.commit()
         return result
 
     def quota(self, user: dict[str, Any]) -> dict[str, Any]:
-        stock = self.entitlements(user)["stock"]
-        return {**stock, "is_paid_user": user["is_paid"]}
+        entitlements = self.entitlements(user)
+        stock = entitlements["stock"]
+        trial = self.personalization_access(user)
+        return {**stock, "master_review": entitlements["master_review"], "is_paid_user": user["is_paid"], "is_admin": bool(user.get("is_admin")), "unlimited": bool(user.get("is_admin")), **trial}
+
+    def personalization_access(self, user: dict[str, Any]) -> dict[str, Any]:
+        if user.get("is_admin"):
+            return {"trial_available": False, "trial_used": False, "personalization_remaining": None, "personalization_access": "admin"}
+        if user["is_paid"]:
+            today = self._now().date().isoformat()
+            with self._lock:
+                row = self._conn.execute("SELECT used, bonus FROM benefit_usage WHERE user_id=? AND usage_date=? AND feature='stock'", (user["id"], today)).fetchone()
+            used, bonus = (int(row["used"]), int(row["bonus"])) if row else (0, 0)
+            return {"trial_available": False, "trial_used": False, "personalization_remaining": max(0, PAID_LIMITS["stock"] + bonus - used), "personalization_access": "paid"}
+        with self._lock:
+            used = self._conn.execute("SELECT 1 FROM stock_personalization_trials WHERE user_id = ?", (user["id"],)).fetchone() is not None
+        return {"trial_available": not used, "trial_used": used, "personalization_remaining": 1 if not used else 0, "personalization_access": "trial" if not used else "upgrade_required"}
+
+    def consume_personalization_trial(self, user: dict[str, Any]) -> bool:
+        if user.get("is_admin"):
+            return False
+        if user["is_paid"]:
+            return False
+        with self._lock:
+            try:
+                self._conn.execute(
+                    "INSERT INTO stock_personalization_trials (user_id, used_at) VALUES (?, ?)",
+                    (user["id"], self._now().isoformat()),
+                )
+                self._conn.commit()
+                return True
+            except sqlite3.IntegrityError:
+                return False
 
     def consume(self, user: dict[str, Any], feature: str) -> bool:
+        if user.get("is_admin"):
+            return True
         if feature not in FEATURES: raise ValueError("未知权益类型")
         if user["member_status"] == "suspended": raise PermissionError("账号已暂停服务")
-        current = self.entitlements(user)[feature]
-        if current["remaining_today"] <= 0: return False
         today = self._now().date().isoformat()
         with self._lock:
+            if not user["is_paid"] and feature in FREE_REGISTRATION_GRANTS:
+                granted = FREE_REGISTRATION_GRANTS[feature]
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO registration_benefits (user_id,feature,granted,used,created_at,updated_at) VALUES (?,?,?,0,?,?)",
+                    (user["id"], feature, granted, today, today),
+                )
+                self._conn.execute(
+                    "UPDATE registration_benefits SET used=used+1,updated_at=? WHERE user_id=? AND feature=? AND used<granted",
+                    (today, user["id"], feature),
+                )
+                consumed = self._conn.execute("SELECT changes()").fetchone()[0] == 1
+                self._conn.commit()
+                return consumed
+            current = self.entitlements(user)[feature]
+            if current["remaining_today"] <= 0: return False
             self._conn.execute("INSERT INTO benefit_usage (user_id,usage_date,feature,used,bonus) VALUES (?,?,?,1,0) ON CONFLICT(user_id,usage_date,feature) DO UPDATE SET used=used+1", (user["id"], today, feature)); self._conn.commit()
         return True
 
     def refund(self, user_id: str, feature: str) -> None:
         with self._lock:
+            row = self._conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            if row and not self._user_dict(row)["is_paid"] and feature in FREE_REGISTRATION_GRANTS:
+                self._conn.execute("UPDATE registration_benefits SET used=MAX(used-1,0),updated_at=? WHERE user_id=? AND feature=?", (self._now().isoformat(), user_id, feature)); self._conn.commit()
+                return
             self._conn.execute("UPDATE benefit_usage SET used=MAX(used-1,0) WHERE user_id=? AND usage_date=? AND feature=?", (user_id, self._now().date().isoformat(), feature)); self._conn.commit()
 
     def consume_quota(self, user: dict[str, Any]) -> bool: return self.consume(user, "stock")
     def refund_quota(self, user_id: str) -> None: self.refund(user_id, "stock")
+
+    @staticmethod
+    def _normalize_card_code(code: str) -> str:
+        return "".join(char for char in str(code).upper() if char.isalnum())
+
+    @staticmethod
+    def _card_hash(normalized_code: str) -> str:
+        return hashlib.sha256(normalized_code.encode("ascii")).hexdigest()
+
+    @staticmethod
+    def _mask_card_code(code: str) -> str:
+        groups = code.split("-")
+        return "-".join([groups[0], *("****" for _ in groups[1:-1]), groups[-1]])
+
+    @staticmethod
+    def _new_card_code() -> str:
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        payload = "".join(secrets.choice(alphabet) for _ in range(16))
+        return "ZYGP-" + "-".join(payload[index:index + 4] for index in range(0, 16, 4))
+
+    def membership_plans(self, include_disabled: bool = False) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM membership_plans" + ("" if include_disabled else " WHERE enabled=1") + " ORDER BY CASE plan_id WHEN 'monthly' THEN 1 WHEN 'quarterly' THEN 2 ELSE 3 END"
+        with self._lock:
+            rows = self._conn.execute(sql).fetchall()
+        return [{**dict(row), "enabled": bool(row["enabled"]), "price_yuan": f"{int(row['price_fen']) / 100:.0f}"} for row in rows]
+
+    def update_membership_plans(self, plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        now = self._now().isoformat()
+        with self._lock:
+            for plan in plans:
+                plan_id = str(plan.get("plan_id") or "")
+                if plan_id not in MEMBERSHIP_PLANS:
+                    raise ValueError("Unknown membership plan")
+                self._conn.execute("UPDATE membership_plans SET enabled=?, updated_at=? WHERE plan_id=?", (int(bool(plan.get("enabled"))), now, plan_id))
+            self._conn.commit()
+        return self.membership_plans(include_disabled=True)
+
+    def create_card_code_batch(self, plan_id: str, quantity: int, note: str) -> dict[str, Any]:
+        plans = {plan["plan_id"]: plan for plan in self.membership_plans(include_disabled=True)}
+        plan = plans.get(plan_id)
+        if not plan or not plan["enabled"]:
+            raise ValueError("Membership plan is unavailable")
+        now = self._now()
+        batch_id = str(uuid4())
+        expires_at = now + timedelta(days=365)
+        codes: list[str] = []
+        with self._lock:
+            while len(codes) < quantity:
+                code = self._new_card_code()
+                try:
+                    self._conn.execute(
+                        "INSERT INTO card_codes (id,code_hash,masked_code,plan_id,batch_id,status,expires_at,created_at) VALUES (?,?,?,?,?,'active',?,?)",
+                        (str(uuid4()), self._card_hash(self._normalize_card_code(code)), self._mask_card_code(code), plan_id, batch_id, expires_at.isoformat(), now.isoformat()),
+                    )
+                    codes.append(code)
+                except sqlite3.IntegrityError:
+                    continue
+            self._conn.execute(
+                "INSERT INTO card_code_batches (id,plan_id,quantity,expires_at,note,created_at) VALUES (?,?,?,?,?,?)",
+                (batch_id, plan_id, quantity, expires_at.isoformat(), note.strip(), now.isoformat()),
+            )
+            self._conn.commit()
+            self._pending_card_exports[batch_id] = (now + timedelta(minutes=15), codes)
+        return {"id": batch_id, "plan_id": plan_id, "quantity": quantity, "expires_at": expires_at.isoformat(), "download_ready": True}
+
+    def export_card_code_batch(self, batch_id: str) -> dict[str, Any]:
+        now = self._now()
+        with self._lock:
+            batch = self._conn.execute("SELECT * FROM card_code_batches WHERE id=?", (batch_id,)).fetchone()
+            if not batch:
+                raise KeyError(batch_id)
+            if batch["exported_at"]:
+                raise ValueError("This batch has already been exported")
+            pending = self._pending_card_exports.pop(batch_id, None)
+            if not pending or pending[0] < now:
+                raise ValueError("The one-time export window has expired; disable this batch and create a new batch")
+            self._conn.execute("UPDATE card_code_batches SET exported_at=? WHERE id=?", (now.isoformat(), batch_id))
+            self._conn.commit()
+        return {"batch": dict(batch), "codes": pending[1]}
+
+    def _redemption_allowed(self, actor_key: str) -> bool:
+        row = self._conn.execute("SELECT locked_until FROM card_redemption_attempts WHERE actor_key=?", (actor_key,)).fetchone()
+        return not row or not row["locked_until"] or row["locked_until"] <= self._now().isoformat()
+
+    def _record_redemption_failure(self, actor_key: str) -> None:
+        now = self._now()
+        row = self._conn.execute("SELECT failures FROM card_redemption_attempts WHERE actor_key=?", (actor_key,)).fetchone()
+        failures = (int(row["failures"]) if row else 0) + 1
+        locked_until = (now + timedelta(minutes=10)).isoformat() if failures >= 5 else None
+        self._conn.execute("INSERT INTO card_redemption_attempts VALUES (?,?,?,?) ON CONFLICT(actor_key) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until,updated_at=excluded.updated_at", (actor_key, failures if failures < 5 else 0, locked_until, now.isoformat()))
+
+    def redeem_card_code(self, user: dict[str, Any], code: str, source_ip: str = "") -> dict[str, Any]:
+        normalized = self._normalize_card_code(code)
+        actor_key = f"{user['id']}:{source_ip or 'unknown'}"
+        now = self._now()
+        with self._lock:
+            if not self._redemption_allowed(actor_key):
+                raise ValueError("Too many unsuccessful attempts; please try again later")
+            if len(normalized) != 20 or not normalized.startswith("ZYGP"):
+                self._record_redemption_failure(actor_key); self._conn.commit()
+                raise ValueError("Invalid or unavailable card code")
+            row = self._conn.execute("SELECT * FROM card_codes WHERE code_hash=?", (self._card_hash(normalized),)).fetchone()
+            if not row or row["status"] != "active" or row["expires_at"] <= now.isoformat():
+                self._record_redemption_failure(actor_key); self._conn.commit()
+                raise ValueError("Invalid or unavailable card code")
+            plan = self._conn.execute("SELECT * FROM membership_plans WHERE plan_id=?", (row["plan_id"],)).fetchone()
+            current = self._conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+            if not plan or not current:
+                raise ValueError("Card code cannot be redeemed at this time")
+            existing_expiry = current["member_expires_at"]
+            start = now
+            if existing_expiry:
+                try:
+                    parsed = datetime.fromisoformat(existing_expiry)
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=UTC)
+                    if parsed > now:
+                        start = parsed
+                except (TypeError, ValueError):
+                    pass
+            expires = start + timedelta(days=int(plan["duration_days"]))
+            self._conn.execute("UPDATE card_codes SET status='redeemed',redeemed_by=?,redeemed_at=?,redeemed_expires_at=? WHERE id=? AND status='active'", (user["id"], now.isoformat(), expires.isoformat(), row["id"]))
+            if self._conn.execute("SELECT changes()").fetchone()[0] != 1:
+                self._record_redemption_failure(actor_key); self._conn.commit()
+                raise ValueError("Invalid or unavailable card code")
+            started_at = current["member_started_at"] or now.isoformat()
+            self._conn.execute("UPDATE users SET is_paid=1,member_status='paid',member_started_at=?,member_expires_at=? WHERE id=?", (started_at, expires.isoformat(), user["id"]))
+            self._conn.execute("DELETE FROM card_redemption_attempts WHERE actor_key=?", (actor_key,))
+            self._audit(user["id"], "card_code_redeem", existing_expiry or "free", expires.isoformat(), f"{plan['display_name']} {row['masked_code']}", "member")
+            self._conn.commit()
+        return {"plan": {"plan_id": plan["plan_id"], "display_name": plan["display_name"], "duration_days": int(plan["duration_days"])}, "masked_code": row["masked_code"], "expires_at": expires.isoformat(), "user": self.get_user(user["id"]), "entitlements": self.entitlements(self.get_user(user["id"]))}
+
+    def card_code_history(self, user_id: str, limit: int = 12) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT c.masked_code,c.redeemed_at,c.redeemed_expires_at,p.display_name,p.duration_days FROM card_codes c JOIN membership_plans p ON p.plan_id=c.plan_id WHERE c.redeemed_by=? ORDER BY c.redeemed_at DESC LIMIT ?", (user_id, min(max(1, limit), 50))).fetchall()
+        return [dict(row) for row in rows]
+
+    def card_code_batches(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT b.*,p.display_name, SUM(c.status='active') AS active_count, SUM(c.status='redeemed') AS redeemed_count, SUM(c.status='disabled') AS disabled_count FROM card_code_batches b JOIN membership_plans p ON p.plan_id=b.plan_id LEFT JOIN card_codes c ON c.batch_id=b.id GROUP BY b.id ORDER BY b.created_at DESC LIMIT ?", (min(max(1, limit), 200),)).fetchall()
+        return [dict(row) for row in rows]
+
+    def card_code_redemptions(self, query: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        where, params = "WHERE c.status='redeemed'", []
+        if query.strip():
+            where += " AND (u.email LIKE ? OR c.masked_code LIKE ?)"; params.extend([f"%{query.strip().lower()}%", f"%{query.strip().upper()}%"])
+        with self._lock:
+            rows = self._conn.execute(f"SELECT c.id,c.masked_code,c.redeemed_at,c.redeemed_expires_at,p.display_name,u.email FROM card_codes c JOIN users u ON u.id=c.redeemed_by JOIN membership_plans p ON p.plan_id=c.plan_id {where} ORDER BY c.redeemed_at DESC LIMIT ?", [*params, min(max(1, limit), 200)]).fetchall()
+        return [dict(row) for row in rows]
+
+    def card_codes(self, batch_id: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        where, params = "", []
+        if batch_id:
+            where, params = " WHERE batch_id=?", [batch_id]
+        with self._lock:
+            rows = self._conn.execute(f"SELECT id,masked_code,plan_id,batch_id,status,expires_at,disabled_reason,created_at FROM card_codes{where} ORDER BY created_at DESC LIMIT ?", [*params, min(max(1, limit), 200)]).fetchall()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _mask_referral_email(email: str) -> str:
+        local, separator, domain = str(email).partition("@")
+        if not separator:
+            return "***"
+        return f"{local[:2]}***@{domain}"
+
+    def referral_detail(self, user_id: str, limit: int = 12) -> dict[str, Any]:
+        user = self.get_user(user_id)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT u.email,r.created_at,r.referrer_points,r.status FROM referrals r JOIN users u ON u.id=r.referred_user_id WHERE r.referrer_user_id=? ORDER BY r.created_at DESC LIMIT ?",
+                (user_id, min(max(1, limit), 50)),
+            ).fetchall()
+        items = [{"member": self._mask_referral_email(row["email"]), "created_at": row["created_at"], "points": int(row["referrer_points"]), "status": row["status"]} for row in rows]
+        return {"referral_code": user["referral_code"], "invited_count": int(user["referral_count"]), "reward_points": int(user["referral_reward_points"]), "items": items}
+
+    def record_referral_copy(self, user_id: str, kind: str) -> None:
+        if kind not in {"code", "link"}:
+            raise ValueError("Unknown referral copy type")
+        with self._lock:
+            self._audit(user_id, "referral_copy", "", kind, "会员主动复制邀请码或邀请链接", "member")
+            self._conn.commit()
+
+    def admin_referrals(self, query: str = "", limit: int = 100) -> dict[str, Any]:
+        where, params = "", []
+        if query.strip():
+            term = f"%{query.strip().lower()}%"
+            where = " WHERE lower(referrer.email) LIKE ? OR lower(referred.email) LIKE ? OR lower(r.referral_code) LIKE ?"
+            params = [term, term, term]
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT r.referral_code,r.created_at,r.referrer_points,r.referred_points,r.status,referrer.email AS referrer_email,referred.email AS referred_email FROM referrals r JOIN users referrer ON referrer.id=r.referrer_user_id JOIN users referred ON referred.id=r.referred_user_id{where} ORDER BY r.created_at DESC LIMIT ?",
+                [*params, min(max(1, limit), 200)],
+            ).fetchall()
+        return {"items": [dict(row) for row in rows]}
+
+    def disable_card_code(self, code_id: str, reason: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM card_codes WHERE id=?", (code_id,)).fetchone()
+            if not row: raise KeyError(code_id)
+            if row["status"] != "active": raise ValueError("Only unused active card codes can be disabled")
+            self._conn.execute("UPDATE card_codes SET status='disabled',disabled_reason=? WHERE id=?", (reason.strip(), code_id)); self._conn.commit()
+        return {"id": code_id, "status": "disabled"}
 
     def _audit(self, user_id: str, action: str, before: str = "", after: str = "", note: str = "", operator: str = "admin") -> None:
         self._conn.execute("INSERT INTO member_audit VALUES (?,?,?,?,?,?,?,?)", (str(uuid4()), user_id, action, before, after, note, operator, self._now().isoformat()))
@@ -276,7 +671,7 @@ class AccountService:
         with self._lock:
             if not self._conn.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
                 raise KeyError(user_id)
-            for table in ("sessions", "quota_usage", "benefit_usage", "point_ledger", "member_audit", "member_checkins", "activity_point_awards"):
+            for table in ("sessions", "quota_usage", "benefit_usage", "registration_benefits", "point_ledger", "member_audit", "member_checkins", "activity_point_awards"):
                 self._conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
             try:
                 self._conn.execute("DELETE FROM market_guess_entries WHERE user_id=?", (user_id,))
@@ -371,7 +766,7 @@ class AccountService:
         except KeyError:
             now = self._now().isoformat(); user_id = str(uuid4())
             with self._lock:
-                self._conn.execute("INSERT INTO users (id,email,password_hash,is_paid,created_at,member_status,points) VALUES (?,?,?,?,?,?,?)", (user_id, "admin-stock-test@local", self._hash_password(secrets.token_urlsafe(24)), 1, now, "paid", 0)); self._conn.commit()
+                self._conn.execute("INSERT INTO users (id,email,password_hash,is_paid,is_admin,created_at,member_status,points) VALUES (?,?,?,?,?,?,?,?)", (user_id, "admin-stock-test@local", self._hash_password(secrets.token_urlsafe(24)), 1, 1, now, "paid", 0)); self._conn.commit()
             return self.get_user(user_id)
 
     def get_user_by_email(self, email: str) -> dict[str, Any]:

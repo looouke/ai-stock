@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from app.agents.openclaw_client import OpenClawAgentClient
+from app.agents.unified_client import create_agent_client
 from app.models.schemas import AdminAIContentItem
 from app.services.admin_content_service import AdminContentService
 
@@ -15,6 +16,8 @@ class MarketReportService:
     MARKETS = ["沪市", "深市", "创业板"]
     SESSIONS = {"早盘", "午间", "收盘"}
 
+    SECTION_ORDER = ["市场全景", "三大市场解读", "成交与风格", "板块轮动", "资金偏好", "驱动因素", "后续观察", "风险提示"]
+
     def __init__(self, content_service: AdminContentService) -> None:
         self._content_service = content_service
         self._timezone = ZoneInfo("Asia/Shanghai")
@@ -24,13 +27,15 @@ class MarketReportService:
         session = session if session in self.SESSIONS else "收盘"
         if not force:
             existing = self._find_report(date_text, session)
-            if existing:
+            # A failed/closed placeholder is useful for audit history but must
+            # never block a later retry for the same session.
+            if existing and not str(existing.payload.get("generation_error") or "").strip():
                 return existing
 
         settings = self._content_service.get_agent_settings()
         prompt_config = self._content_service.get_agent_task_prompt("market")
-        if not settings.enabled or not settings.endpoint:
-            return self._save_failed_draft(date_text, session, "PicoClaw 智能体接口未启用或未配置")
+        if not settings.enabled or (settings.provider not in {"mock", "hermes_local"} and not settings.endpoint):
+            return self._save_failed_draft(date_text, session, "智能体服务未启用或未配置")
         if not prompt_config or not prompt_config.enabled:
             return self._save_failed_draft(date_text, session, "后台大盘分析 Prompt 路由未启用")
 
@@ -48,18 +53,18 @@ class MarketReportService:
             },
         }
         output_schema = self._output_schema()
-        instructions = [
-            prompt_config.prompt,
-            "只输出符合 output_schema 的 JSON 对象，不要使用 Markdown 围栏。",
-            "必须声明 market_open；休市时 market_open=false，并说明原因，不要伪造盘面数据。",
-            "来源必须是可访问的第三方或官方页面，不得把搜索结果页作为来源。",
-        ]
-        client = OpenClawAgentClient(
-            settings.endpoint,
-            api_key=settings.api_key or None,
-            # Full reports may invoke several agent skills and source lookups.
-            # Keep this longer than the Bridge default (240 seconds).
-            timeout_seconds=max(settings.timeout_seconds, 270),
+        # The Bridge owns JSON, evidence and tool-budget requirements. This
+        # layer intentionally forwards only the editable administrator brief.
+        instructions = [prompt_config.prompt] if prompt_config.prompt else []
+        client = create_agent_client(
+            settings,
+            # A Hermes research run has to start skills, collect evidence, and
+            # then produce a structured report. Keep the website budget above
+            # the Bridge budget so the Bridge, rather than the HTTP client,
+            # can return a useful failure reason.
+            # The Bridge reserves up to 600 seconds for the main Hermes run
+            # and up to 90 seconds to recover a completed Dashboard result.
+            timeout_seconds=max(settings.timeout_seconds, 750),
         )
         try:
             response = await client.run_task(
@@ -115,10 +120,13 @@ class MarketReportService:
 
     def _find_report(self, report_date: str, session: str) -> AdminAIContentItem | None:
         items = self._content_service.list_ai_content(module="market").items
+        failed_item = None
         for item in items:
             if item.payload.get("report_date") == report_date and item.payload.get("session") == session:
-                return item
-        return None
+                if not str(item.payload.get("generation_error") or "").strip():
+                    return item
+                failed_item = failed_item or item
+        return failed_item
 
     def _save_failed_draft(self, report_date: str, session: str, reason: str) -> AdminAIContentItem:
         payload = {
@@ -153,7 +161,7 @@ class MarketReportService:
             target_ref=f"{payload['report_date']} {payload['session']}",
             task_name=self._market_task_name(),
             risk_level=payload["risk_level"],
-            payload={**payload, "validation_errors": errors},
+            payload={**payload, "validation_errors": errors, "report_status": "needs_review" if errors else "ready"},
             compliance_note=note,
         )
 
@@ -181,10 +189,12 @@ class MarketReportService:
             })
         sections = raw.get("sections") if isinstance(raw.get("sections"), list) else []
         normalized_sections = [
-            {"title": str(item.get("title") or "分析"), "body": str(item.get("body") or item.get("content") or "")}
-            for item in sections if isinstance(item, dict)
+            {"title": str(item.get("title") or "分析").strip(), "body": str(item.get("body") or item.get("content") or "").strip()[:1400]}
+            for item in sections if isinstance(item, dict) and str(item.get("body") or item.get("content") or "").strip()
         ]
-        sources = raw.get("sources") if isinstance(raw.get("sources"), list) else []
+        section_order = {title: index for index, title in enumerate(self.SECTION_ORDER)}
+        normalized_sections.sort(key=lambda item: section_order.get(item["title"], len(section_order)))
+        sources = raw.get("sources") or raw.get("references") or raw.get("citations") or []
         normalized_sources = [
             {
                 "title": str(item.get("title") or "公开来源"),
@@ -219,16 +229,30 @@ class MarketReportService:
 
     def _validation_errors(self, payload: dict[str, Any]) -> list[str]:
         errors = []
-        if len(payload["summary"].strip()) < 20:
+        if len(payload["summary"].strip()) < 100:
             errors.append("缺少有效首页摘要")
         names = {item["market"] for item in payload["market_snapshots"]}
         if not all(name in names for name in self.MARKETS):
             errors.append("三大指数信息不完整")
-        if len([item for item in payload["sources"] if item["url"]]) < 2:
+        if len([item for item in payload["sources"] if self._is_direct_source_url(item["url"])]) < 2:
             errors.append("可核验来源不足 2 条")
+        if len(payload["sections"]) < len(self.SECTION_ORDER):
+            errors.append("研究章节不足 8 项")
         if not payload["risk_factors"] and not any("风险" in item["title"] for item in payload["sections"]):
             errors.append("缺少风险提示")
         return errors
+
+    @staticmethod
+    def _is_direct_source_url(value: str) -> bool:
+        try:
+            parsed = urlparse(str(value or "").strip())
+        except ValueError:
+            return False
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return False
+        target = f"{parsed.netloc.lower()}{parsed.path.lower()}"
+        blocked = ("google.", "bing.", "baidu.com/s", "so.com/s", "sogou.com/web", "tavily.com/search")
+        return not any(token in target for token in blocked)
 
     def _build_body(self, payload: dict[str, Any]) -> str:
         lines = [payload["summary"], "", "三大市场快照："]
@@ -263,11 +287,11 @@ class MarketReportService:
             "closed_reason": "string when closed",
             "title": "string",
             "summary": "string for homepage",
-            "mood": "string",
-            "style": "string",
-            "risk": "string",
+            "mood": "string (optional)",
+            "style": "string (optional)",
+            "risk": "string (optional)",
             "market_snapshots": [{"market": "沪市|深市|创业板", "index_name": "string", "index_value": "string", "change": "string", "turnover": "string", "brief": "string"}],
-            "sections": [{"title": "市场概览|沪市解读|深市解读|创业板解读|板块与资金|影响因素|后续观察|风险提示", "body": "string"}],
+            "sections": [{"title": "string", "body": "string"}],
             "sources": [{"title": "string", "source_name": "string", "url": "https://...", "published_at": "string"}],
             "risk_factors": ["string"],
             "risk_level": "low|medium|high",

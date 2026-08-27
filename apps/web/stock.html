@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>个股 AI 分析 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260804-account-menu-2" />
+    <link rel="stylesheet" href="./styles.css?v=20260825-stock-submit-1" />
   </head>
   <body>
     <header class="topbar">
@@ -38,16 +38,17 @@
             <button type="submit">生成报告</button>
           </div>
           <div class="quota-strip" aria-label="查询额度">
-            <span>免费额度 <strong id="freeQuota">3</strong>/3</span>
-            <span>会员额度 <strong id="paidQuota">10</strong>/10</span>
+            <span id="freeQuotaWrap">注册赠送剩余 <strong id="freeQuota">3</strong> 次</span>
+            <span id="paidQuotaWrap">付费会员今日剩余 <strong id="paidQuota">5</strong> 次</span>
           </div>
         </form>
       </section>
 
-      <section class="personalization" aria-label="个性化参数">
+      <section id="personalizationPanel" class="personalization" aria-label="个性化参数">
         <div>
           <p class="section-kicker">会员个性化分析</p>
-          <h2>结合你的持仓状态看风险</h2>
+          <h2>结合持仓状态个性化分析</h2>
+          <label class="personalization-toggle"><input id="enablePersonalization" type="checkbox" /> 本次生成个性化复评</label>
         </div>
         <div class="slider-grid">
           <label class="slider-card" for="positionSize">
@@ -61,58 +62,53 @@
             <input id="profitLoss" type="range" min="-80" max="120" value="-8" />
           </label>
         </div>
+        <p id="personalizationAccess" class="helper-text">付费会员可使用个性化技术区间复评，每日 3 次。</p>
       </section>
 
       <section id="report" class="report-section" aria-live="polite">
-        <div class="report-header">
+          <div class="report-header">
           <div>
             <p class="section-kicker">AI Report</p>
             <h2 id="reportTitle">等待生成个股报告</h2>
             <p id="reportMeta">登录后提交股票代码，系统会创建一份仅对当前账户可见的分析任务。</p>
           </div>
-          <span id="statusBadge" class="status-badge">等待查询</span>
-        </div>
+            <span id="statusBadge" class="status-badge">等待查询</span>
+          </div>
+          <div id="stockJobProgress" class="task-progress" hidden aria-live="polite">
+            <div class="task-progress-head"><strong id="stockJobProgressStage">等待分析资源</strong><span id="stockJobProgressPercent">5%</span></div>
+            <div class="task-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="5"><span id="stockJobProgressBar"></span></div>
+            <p id="stockJobProgressMessage">任务将在后台持续进行，您可以留在当前页面查看进度。</p>
+          </div>
 
         <div class="market-board stock-market-board">
           <div class="metric"><span>现价</span><strong id="lastPrice">--</strong></div>
           <div class="metric"><span>涨跌幅</span><strong id="changePct">--</strong></div>
           <div class="metric"><span>成交额</span><strong id="turnoverAmount">--</strong></div>
-          <div class="metric"><span>数据覆盖度</span><strong id="coveragePercent">--</strong></div>
+          <div class="metric"><span>市盈率 TTM</span><strong id="peTtm">--</strong></div>
         </div>
 
         <div class="stock-workbench-row">
           <div class="chart-panel stock-chart-panel" aria-label="真实个股日 K 图">
             <div class="chart-toolbar"><div><h3>技术走势</h3><div class="stock-chart-tabs" role="tablist" aria-label="个股行情周期"><button type="button" class="active" data-stock-chart-period="day">日 K</button><button type="button" data-stock-chart-period="intraday">分时</button></div></div><span id="stockChartStatus" class="chart-status">等待真实行情数据</span></div>
             <canvas id="stockChartCanvas" class="stock-chart-canvas" width="760" height="300"></canvas>
-            <div class="indicator-strip"><span id="stockMaText">MA：--</span><span id="stockMacdText">MACD：--</span><span id="stockRsiText">RSI：--</span></div>
-          </div>
-          <div class="research-score-panel" aria-label="六维研究评分">
-            <div class="chart-toolbar"><div><p class="section-kicker">Research Health</p><h3>六维研究雷达</h3></div><strong id="researchHealthScore">暂不评分</strong></div>
-            <canvas id="stockRadarCanvas" class="stock-radar-canvas" width="360" height="260"></canvas>
-            <p id="researchScoreHint" class="helper-text">财务、资金和机构预期数据接入后，才会生成综合研究评分。</p>
-            <div id="researchDimensionList" class="research-dimension-list"></div>
+            <div class="indicator-strip"><span id="stockMaText">MA：--</span><span id="stockMacdText">MACD：--</span><span id="stockRsiText">RSI：--</span><span id="stockKdjText">KDJ：--</span><span id="stockBollText">BOLL：--</span></div>
           </div>
         </div>
 
         <div class="visual-row stock-summary-row">
-          <div class="summary-panel">
-            <h3>核心摘要</h3>
+          <div class="summary-panel stock-core-summary">
+            <div class="stock-core-summary-head">
+              <h3>核心摘要</h3>
+              <div class="stock-core-summary-badges"><span id="stockOverallView">等待分析</span><span id="stockRiskLevel">风险待评估</span></div>
+            </div>
             <p id="summaryText">尚未生成报告。</p>
-          </div>
-          <div class="summary-panel data-module-panel">
-            <h3>数据模块状态</h3>
-            <div id="dataModuleStatus" class="data-module-status"></div>
+            <div id="stockCoreDimensions" class="stock-core-dimensions" hidden></div>
+            <div id="stockCoreGuidance" class="stock-core-guidance" hidden></div>
           </div>
         </div>
 
-        <section id="stockResearchDetails" class="stock-insight-section stock-research-details" aria-label="研究数据快照" hidden>
-          <div class="section-head compact-section-head"><div><p class="section-kicker">Research Snapshot</p><h3>研究数据快照</h3></div><span id="stockResearchDataAsOf" class="chart-status"></span></div>
-          <div id="stockResearchDetailGrid" class="stock-research-detail-grid"></div>
-          <div id="stockRiskFactors" class="stock-risk-factors" hidden></div>
-        </section>
-
         <section class="stock-insight-section stock-full-report" aria-label="完整研究内容">
-          <div class="section-head compact-section-head"><div><p class="section-kicker">Research Sections</p><h3>完整研究内容</h3></div><span id="stockReportDataNote" class="chart-status"></span></div>
+          <div class="section-head compact-section-head"><div><p class="section-kicker">Research & Evidence</p><h3>研究解读与数据依据</h3></div><span id="stockReportDataNote" class="chart-status"></span></div>
           <div id="stockReportSections" class="report-grid stock-report-grid" aria-live="polite"></div>
           <p id="stockReportCompliance" class="stock-report-compliance">报告完成后将展示数据口径与合规提示。</p>
         </section>
@@ -132,9 +128,18 @@
           <div id="stockCatalystTable" class="catalyst-grid"><p class="muted-text">仅展示带有来源或明确待验证标记的研究线索。</p></div>
         </section>
 
-        <div class="personal-note">
-          <h3>个性化风险提示</h3>
-          <p id="personalizedText">报告完成后将按本次填写的持仓比例与盈亏参数生成风险提示。</p>
+        <div class="personal-note" id="personalizedAnalysisPanel">
+          <h3>持仓个性化分析</h3>
+          <p id="personalizationStatus">报告完成后将生成本次私有复评。</p>
+          <p id="personalizedText">复评将结合持仓、盈亏、价格位置、技术指标和已核验消息生成风险管理参考。</p>
+          <div id="personalizationBadges" class="personalization-badges" hidden></div>
+          <div id="personalizationDetails" class="personalization-details" hidden></div>
+        </div>
+        <div class="personal-note master-review-panel" id="masterReviewPanel">
+          <div class="section-head compact-section-head"><div><p class="section-kicker">Master Review</p><h3>投资大师点评</h3></div><span id="masterReviewQuota" class="status-badge">付费会员专属</span></div>
+          <p class="muted-text">已配置的大师与对应技能对所有会员展示；付费会员可使用点评功能。</p>
+          <div id="masterReviewChoices" class="master-review-choices"></div>
+          <div id="masterReviewOutput" class="master-review-output" hidden></div>
         </div>
       </section>
 
@@ -142,9 +147,9 @@
         <div class="section-head">
           <div>
             <p class="section-kicker">Verified Sources</p>
-            <h2>核验来源</h2>
+            <h2>来源与依据</h2>
           </div>
-          <div class="sentiment-pill"><span>直接来源</span><strong id="sourceCount">0</strong> 条</div>
+          <div class="sentiment-pill"><span>有效链接</span><strong id="sourceCount">0</strong> 条</div>
         </div>
         <div id="stockSources" class="source-grid"></div>
       </section>
@@ -170,13 +175,13 @@
         </div>
         <label for="askInput">你的问题</label>
         <textarea id="askInput" rows="5" placeholder="例如：A股现在更适合看成长还是红利？新能源车产业链最近怎么看？"></textarea>
-        <div class="quota-strip dialog-quota"><span>免费问答 <strong id="freeAskQuota">1</strong>/1</span><span>会员问答 <strong id="paidAskQuota">10</strong>/10</span></div>
+        <div class="quota-strip dialog-quota"><span id="freeAskQuotaWrap">注册赠送问答 <strong id="freeAskQuota">3</strong> 次</span><span id="paidAskQuotaWrap">付费会员今日问答 <strong id="paidAskQuota">5</strong> 次</span></div>
         <div class="dialog-actions"><button id="askSubmit" type="submit">提交问题</button></div>
         <div id="askAnswer" class="ask-answer">AI 回答会显示在这里。</div>
       </form>
     </dialog>
 
-    <script src="./app.js?v=20260804-account-menu-2"></script>
+    <script src="./app.js?v=20260827-evidence-recovery-1"></script>
   </body>
 </html>
 

@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.models.schemas import MarketGuessPredictionRequest, MemberRedeemRequest, ScreeningRequest
+from app.models.schemas import CardCodeRedeemRequest, MarketGuessPredictionRequest, MemberRedeemRequest, ScreeningRequest
 from app.routers.auth import current_user
 from app.services.account_service import account_service
 from app.services.market_guess_service import market_guess_service
 from app.services.admin_content_service import AdminContentService
-from app.agents.openclaw_client import OpenClawAgentClient
+from app.agents.unified_client import create_agent_client
 
 router = APIRouter()
 
@@ -22,6 +22,40 @@ def summary(user: dict) -> dict:
 @router.get("/summary")
 async def get_summary(user: dict = Depends(current_user)) -> dict:
     return summary(user)
+
+
+@router.get("/plans")
+async def get_membership_plans() -> dict:
+    return {"plans": account_service.membership_plans()}
+
+
+@router.post("/card-codes/redeem")
+async def redeem_card_code(payload: CardCodeRedeemRequest, request: Request, user: dict = Depends(current_user)) -> dict:
+    try:
+        source_ip = request.client.host if request.client else ""
+        result = account_service.redeem_card_code(user, payload.code, source_ip)
+        return {**result, "rules": account_service.rules()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/card-codes/history")
+async def card_code_history(user: dict = Depends(current_user)) -> dict:
+    return {"items": account_service.card_code_history(user["id"])}
+
+
+@router.get("/referral")
+async def referral_detail(user: dict = Depends(current_user)) -> dict:
+    return account_service.referral_detail(user["id"])
+
+
+@router.post("/referral/copy-event")
+async def referral_copy_event(kind: str, user: dict = Depends(current_user)) -> dict:
+    try:
+        account_service.record_referral_copy(user["id"], kind)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "ok"}
 
 
 @router.get("/points")
@@ -78,9 +112,9 @@ async def screening(payload: ScreeningRequest, user: dict = Depends(current_user
     cfg = content.get_agent_settings()
     route = content.get_agent_task_prompt("screening")
     try:
-        if not cfg.enabled or not cfg.endpoint or not route or not route.enabled:
+        if not cfg.enabled or (cfg.provider not in {"mock", "hermes_local"} and not cfg.endpoint) or not route or not route.enabled:
             raise RuntimeError("智能体未配置量化选股任务")
-        client = OpenClawAgentClient(cfg.endpoint, api_key=cfg.api_key or None, timeout_seconds=cfg.timeout_seconds)
+        client = create_agent_client(cfg, timeout_seconds=cfg.timeout_seconds)
         data = await client.run_task(
             route.task_name or cfg.stock_screening_task,
             input_payload={"filters": payload.model_dump(), "market": "A股", "member_level": user["member_status"]},

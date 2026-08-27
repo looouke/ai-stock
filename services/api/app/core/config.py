@@ -27,7 +27,7 @@ class Settings:
     openclaw_endpoint: str | None = os.getenv("OPENCLAW_ENDPOINT")
     openclaw_api_key: str | None = os.getenv("OPENCLAW_API_KEY")
     openclaw_timeout_seconds: float = float(os.getenv("OPENCLAW_TIMEOUT_SECONDS", "90"))
-    openclaw_report_task: str = os.getenv("OPENCLAW_REPORT_TASK", "stock_analysis_report")
+    openclaw_report_task: str = os.getenv("OPENCLAW_REPORT_TASK", "stock_research_generate")
     openclaw_question_task: str = os.getenv("OPENCLAW_QUESTION_TASK", "financial_question_answer")
     openclaw_calendar_task: str = os.getenv("OPENCLAW_CALENDAR_TASK", "calendar_news_collect")
     openclaw_calendar_summary_task: str = os.getenv("OPENCLAW_CALENDAR_SUMMARY_TASK", "calendar_summary_generate")
@@ -48,6 +48,8 @@ class Settings:
     market_scheduler_close_time: str = os.getenv("MARKET_SCHEDULER_CLOSE_TIME", "15:20")
     free_daily_limit: int = int(os.getenv("FREE_DAILY_LIMIT", "3"))
     paid_daily_limit: int = int(os.getenv("PAID_DAILY_LIMIT", "10"))
+    admin_legacy_token: str | None = os.getenv("ADMIN_LEGACY_TOKEN") or None
+    session_cookie_secure: bool = os.getenv("SESSION_COOKIE_SECURE", "false").lower() in {"1", "true", "yes"}
 
 
 settings = Settings()

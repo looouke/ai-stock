@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>管理员登录 - 智研股票</title>
+    <link rel="stylesheet" href="./styles.css?v=20260812-admin-auth-1" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./index.html#top" aria-label="智研股票首页">
+        <span class="brand-mark">智</span><span>智研股票</span>
+      </a>
+      <a class="ghost-button" href="./login.html">普通用户登录</a>
+    </header>
+    <main id="top">
+      <section class="auth-page">
+        <div class="auth-copy">
+          <p class="eyebrow">Administrator</p>
+          <h1>管理员登录</h1>
+          <p class="lede">请使用已授权的管理员账户登录。后台内容、会员信息和运营操作均由服务端权限校验保护。</p>
+        </div>
+        <form id="adminLoginForm" class="auth-panel" aria-label="管理员登录表单">
+          <label for="adminEmail">邮箱</label>
+          <input id="adminEmail" type="email" autocomplete="username" required />
+          <label for="adminPassword">密码</label>
+          <input id="adminPassword" type="password" autocomplete="current-password" required />
+          <button type="submit">登录后台</button>
+          <div id="adminLoginMessage" class="auth-message" role="status">请输入管理员账户信息。</div>
+        </form>
+      </section>
+    </main>
+    <script src="./admin-login.js?v=20260825-api-8101-1"></script>
+  </body>
+</html>

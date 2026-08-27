@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Response
+from urllib.parse import urlparse
+from fastapi.responses import Response as RawResponse
 
 from app.models.schemas import (
     AdminAgentSettings,
@@ -21,12 +23,14 @@ from app.models.schemas import (
     AdminCalendarNewsUpdate,
     CalendarSummary,
     MemberBenefitAdjust,
+    CardCodeBatchCreate,
+    CardCodeDisableRequest,
+    MembershipPlansUpdate,
     MemberExchangeRulesUpdate,
     MemberPointsAdjust,
     MemberStatusUpdate,
 )
-from app.core.config import settings
-from app.agents.openclaw_client import OpenClawAgentClient
+from app.agents.unified_client import provider_capabilities, provider_label
 from app.routers.calendar import service as calendar_service
 from app.services.admin_content_service import AdminContentService
 from app.services.market_service import MarketReportService
@@ -34,6 +38,9 @@ from app.services.market_chart_service import market_chart_service
 from app.services import stock_analysis_service as stock_service_module
 from app.services.account_service import account_service
 from app.services.market_guess_service import market_guess_service
+from app.core.config import settings
+from app.core.request_context import session_token
+from app.routers.auth import Credentials, write_session
 
 router = APIRouter()
 content_service = AdminContentService()
@@ -41,9 +48,59 @@ market_service = MarketReportService(content_service)
 calendar_service.set_content_service(content_service)
 
 
-def require_admin(x_admin_token: str | None = Header(default=None)) -> None:
-    if x_admin_token not in {"dev-admin", "admin"}:
-        raise HTTPException(status_code=401, detail="Admin permission required")
+@router.get("/site-navigation")
+async def get_site_navigation() -> dict:
+    """Public, minimal navigation configuration. No admin data is exposed."""
+    return content_service.get_site_navigation()
+
+
+@router.put("/site-navigation")
+async def update_site_navigation(payload: dict, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    value = str(payload.get("log_url") or "").strip()
+    if value:
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise HTTPException(status_code=400, detail="日志链接必须是有效的 http 或 https 地址")
+    return content_service.update_site_navigation(value)
+
+
+def require_admin(x_admin_token: str | None = None) -> None:
+    if settings.admin_legacy_token and x_admin_token == settings.admin_legacy_token:
+        return
+    token = session_token.get()
+    if not token:
+        raise HTTPException(status_code=401, detail="Administrator login required")
+    user = account_service.current_user(token)
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Administrator permission required")
+
+
+@router.post("/login")
+async def admin_login(payload: Credentials, response: Response) -> dict:
+    try:
+        user, token = account_service.login(payload.email, payload.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Invalid email or password") from exc
+    if not user.get("is_admin"):
+        account_service.logout(token)
+        raise HTTPException(status_code=403, detail="Administrator permission required")
+    write_session(response, token)
+    return {"user": user, "quota": account_service.quota(user)}
+
+
+@router.get("/session")
+async def admin_session() -> dict:
+    require_admin()
+    user = account_service.current_user(session_token.get())
+    return {"user": user, "quota": account_service.quota(user)}
+
+
+@router.post("/logout")
+async def admin_logout(response: Response) -> dict:
+    account_service.logout(session_token.get())
+    response.delete_cookie("stock_session")
+    return {"status": "ok"}
 
 
 @router.get("/market-activity/history")
@@ -73,6 +130,12 @@ async def expiring_members(x_admin_token: str | None = Header(default=None)) -> 
     return account_service.expiring_users()
 
 
+@router.get("/members/referrals")
+async def list_member_referrals(query: str = "", x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return account_service.admin_referrals(query=query)
+
+
 @router.get("/members/exchange-rules")
 async def get_member_exchange_rules(x_admin_token: str | None = Header(default=None)) -> dict:
     require_admin(x_admin_token)
@@ -86,6 +149,72 @@ async def update_member_exchange_rules(payload: MemberExchangeRulesUpdate, x_adm
         return {"rules": account_service.update_rules([item.model_dump() for item in payload.rules])}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/membership/plans")
+async def get_membership_plans(x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return {"plans": account_service.membership_plans(include_disabled=True)}
+
+
+@router.put("/membership/plans")
+async def update_membership_plans(payload: MembershipPlansUpdate, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        return {"plans": account_service.update_membership_plans([item.model_dump() for item in payload.plans])}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/membership/card-code-batches")
+async def create_card_code_batch(payload: CardCodeBatchCreate, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        return account_service.create_card_code_batch(payload.plan_id, payload.quantity, payload.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/membership/card-code-batches")
+async def list_card_code_batches(x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return {"items": account_service.card_code_batches()}
+
+
+@router.get("/membership/card-code-batches/{batch_id}/export")
+async def export_card_code_batch(batch_id: str, x_admin_token: str | None = Header(default=None)) -> RawResponse:
+    require_admin(x_admin_token)
+    try:
+        result = account_service.export_card_code_batch(batch_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Card-code batch not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    rows = ["code,plan,expires_at"] + [f"{code},{result['batch']['plan_id']},{result['batch']['expires_at']}" for code in result["codes"]]
+    return RawResponse("\n".join(rows) + "\n", media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="card-codes-{batch_id[:8]}.csv"'})
+
+
+@router.post("/membership/card-codes/{code_id}/disable")
+async def disable_card_code(code_id: str, payload: CardCodeDisableRequest, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        return account_service.disable_card_code(code_id, payload.reason)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Card code not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/membership/card-code-redemptions")
+async def list_card_code_redemptions(query: str = "", x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return {"items": account_service.card_code_redemptions(query=query)}
+
+
+@router.get("/membership/card-codes")
+async def list_card_codes(batch_id: str = "", x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return {"items": account_service.card_codes(batch_id=batch_id)}
 
 
 @router.get("/members/{user_id}")
@@ -144,7 +273,7 @@ async def get_agent_settings(
     x_admin_token: str | None = Header(default=None),
 ) -> AdminAgentSettings:
     require_admin(x_admin_token)
-    return content_service.get_agent_settings()
+    return content_service.get_agent_settings_public()
 
 
 @router.put("/agent/settings", response_model=AdminAgentSettings)
@@ -164,6 +293,37 @@ async def get_agent_status(
     return await content_service.check_agent_status()
 
 
+@router.get("/agent/providers")
+async def list_agent_providers(
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    providers = [
+        ("http_task", "HTTP Task API", "json_http"),
+        ("hermes_local", "Hermes Local", "command"),
+        ("picoclaw_gateway", "PicoClaw Gateway", "websocket"),
+        ("openai_compatible", "OpenAI Compatible", "openai_chat"),
+        ("mock", "Mock", "local"),
+    ]
+    return {"items": [
+        {"id": key, "label": label, "protocol": protocol, "capabilities": provider_capabilities(key)}
+        for key, label, protocol in providers
+    ]}
+
+
+@router.get("/agent/capabilities")
+async def get_agent_capabilities(
+    x_admin_token: str | None = Header(default=None),
+) -> dict[str, object]:
+    require_admin(x_admin_token)
+    cfg = content_service.get_agent_settings()
+    return {
+        "provider": cfg.provider,
+        "label": provider_label(cfg.provider),
+        "capabilities": provider_capabilities(cfg.provider),
+    }
+
+
 @router.get("/agent/task-prompts", response_model=AdminAgentTaskPromptResponse)
 async def get_agent_task_prompts(
     x_admin_token: str | None = Header(default=None),
@@ -179,6 +339,34 @@ async def update_agent_task_prompts(
 ) -> AdminAgentTaskPromptResponse:
     require_admin(x_admin_token)
     return content_service.update_agent_task_prompts(payload)
+
+
+@router.get("/stock-masters")
+async def get_stock_masters(x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return {"masters": stock_service_module.stock_analysis_service.list_masters(True)}
+
+
+@router.post("/stock-masters")
+async def create_stock_master(payload: dict, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return {"master": stock_service_module.stock_analysis_service.upsert_master(payload)}
+
+
+@router.put("/stock-masters/{master_id}")
+async def update_stock_master(master_id: str, payload: dict, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    return {"master": stock_service_module.stock_analysis_service.upsert_master(payload, master_id)}
+
+
+@router.delete("/stock-masters/{master_id}")
+async def delete_stock_master(master_id: str, x_admin_token: str | None = Header(default=None)) -> dict:
+    require_admin(x_admin_token)
+    try:
+        stock_service_module.stock_analysis_service.delete_master(master_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="大师不存在") from exc
+    return {"disabled": True, "master_id": master_id}
 
 
 @router.get("/ai-content", response_model=AdminAIContentResponse)
@@ -326,11 +514,14 @@ async def update_market_chart_settings(
     require_admin(x_admin_token)
     try:
         return market_chart_service.update_settings(
-            payload.provider,
-            payload.cache_seconds,
-            payload.intraday_cache_seconds,
-            payload.tushare_token,
-            payload.stock_public_fallback_enabled,
+            provider=payload.provider,
+            cache_seconds=payload.cache_seconds,
+            intraday_cache_seconds=payload.intraday_cache_seconds,
+            tushare_token=payload.tushare_token,
+            stock_public_fallback_enabled=payload.stock_public_fallback_enabled,
+            stock_research_provider=payload.stock_research_provider,
+            mcp_source=payload.mcp_source,
+            stock_a_data_fallback_enabled=payload.stock_a_data_fallback_enabled,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -356,7 +547,7 @@ async def generate_stock_job(payload: dict[str, object], x_admin_token: str | No
     if not service:
         raise HTTPException(status_code=503, detail="个股分析服务未启动")
     try:
-        return {"job": service.create_admin_job(str(payload.get("stock") or ""))}
+        return {"job": await service.create_admin_job(str(payload.get("stock") or ""))}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -556,25 +747,10 @@ async def run_calendar_scheduler_job(
     return await calendar_scheduler.run_now(job)
 
 
-@router.get("/openclaw/status")
+@router.get("/openclaw/status", deprecated=True)
 async def get_openclaw_status(
     x_admin_token: str | None = Header(default=None),
 ) -> dict[str, str | bool]:
     require_admin(x_admin_token)
-    if not settings.openclaw_endpoint:
-        return {"configured": False, "ok": False, "message": "OPENCLAW_ENDPOINT is not configured"}
-    client = OpenClawAgentClient(
-        settings.openclaw_endpoint,
-        api_key=settings.openclaw_api_key,
-        timeout_seconds=min(settings.openclaw_timeout_seconds, 15),
-    )
-    try:
-        await client.run_task(
-            "health_check",
-            input_payload={"ping": "hello"},
-            output_schema={"status": "string"},
-            tools=[],
-        )
-    except Exception as exc:
-        return {"configured": True, "ok": False, "message": str(exc)}
-    return {"configured": True, "ok": True, "message": "OpenClaw endpoint responded"}
+    result = await content_service.check_agent_status()
+    return result.model_dump()

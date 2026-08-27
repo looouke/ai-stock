@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>管理员后台 - 智研股票</title>
     <link rel="stylesheet" href="./styles.css?v=20260804-market-activity-1" />
+    <style>body.admin-pending main { display: none; }</style>
   </head>
-  <body>
+  <body class="admin-pending">
     <header class="topbar">
       <a class="brand" href="./index.html#top" aria-label="智研股票 AI 分析首页">
         <span class="brand-mark">智</span>
@@ -32,11 +33,6 @@
           <h1>管理员控制台</h1>
           <p class="lede">财经日历新闻先进入采集池，管理员编辑、筛选、审核后再上架到前台。支持批量上架、下架和自动审核发布。</p>
         </div>
-        <div class="admin-login-card" aria-label="管理员权限">
-          <label for="adminToken">管理员令牌</label>
-          <input id="adminToken" type="password" value="dev-admin" autocomplete="off" />
-          <p>当前为原型权限：输入管理员令牌后可操作内容池。正式版本会替换为账号角色权限。</p>
-        </div>
       </section>
 
       <section class="admin-shell" aria-label="后台管理控制台">
@@ -48,6 +44,7 @@
           <nav class="admin-side-nav">
             <p class="admin-nav-group">平台配置</p>
             <button class="active" type="button" data-admin-view="agent">智能体管理</button>
+            <button type="button" data-admin-view="masters">大师点评</button>
             <p class="admin-nav-group">内容运营</p>
             <button type="button" data-admin-view="calendar">财经日历</button>
             <button type="button" data-admin-view="market">大盘分析</button>
@@ -189,17 +186,26 @@
                 <label>
                   智能体类型
                   <select id="agentProvider">
-                    <option value="openclaw">OpenClaw</option>
-                    <option value="picoclaw_bridge">PicoClaw API Bridge</option>
-                    <option value="picoclaw">PicoClaw Gateway WebSocket</option>
-                    <option value="dify">Dify</option>
-                    <option value="coze">Coze</option>
-                    <option value="custom">自定义 HTTP API</option>
+                    <option value="http_task">HTTP Task API</option>
+                    <option value="hermes_local">Hermes Local</option>
+                    <option value="picoclaw_gateway">PicoClaw Gateway</option>
+                    <option value="openai_compatible">OpenAI Compatible</option>
+                    <option value="mock">Mock (local demo)</option>
                   </select>
                 </label>
                 <label>
                   超时时间（秒）
                   <input id="agentTimeout" type="number" min="5" max="300" value="90" />
+                </label>
+                <label>
+                  Protocol
+                  <select id="agentProtocol">
+                    <option value="json_http">JSON HTTP</option>
+                    <option value="command">Command</option>
+                    <option value="websocket">WebSocket</option>
+                    <option value="openai_chat">OpenAI Chat</option>
+                    <option value="local">Local</option>
+                  </select>
                 </label>
               </div>
               <label>
@@ -210,6 +216,10 @@
                 API Key
                 <input id="agentApiKey" type="password" autocomplete="off" placeholder="可选" />
               </label>
+              <div class="admin-settings-grid compact-grid">
+                <label>Command<input id="agentCommand" type="text" placeholder="hermes" /></label>
+                <label>Model<input id="agentModel" type="text" placeholder="OpenAI compatible only" /></label>
+              </div>
               <div class="admin-settings-grid">
                 <label>
                   财经日历采集任务
@@ -225,7 +235,7 @@
                 </label>
                 <label>
                   个股分析任务
-                  <input id="agentStockTask" type="text" value="stock_analysis_report" />
+                  <input id="agentStockTask" type="text" value="stock_research_generate" />
                 </label>
                 <label>
                   财经问答任务
@@ -237,7 +247,7 @@
                 </label>
               </div>
               <p class="helper-text">统一设置只负责连接智能体。大盘等公开内容进入审核池后上架；个股报告仅对请求用户可见，异常任务在个股分析页复核。</p>
-              <p id="agentProviderHint" class="helper-text">推荐使用 PicoClaw API Bridge：填写 http://你的机器:8765/task；只有直接连接 PicoClaw Gateway 时才填写 ws://...:18790/pico。</p>
+              <p id="agentProviderHint" class="helper-text">选择当前主智能体供应商后，按协议填写接口地址或本机命令。行情数据源在独立模块配置。</p>
               <div class="admin-actions">
                 <button id="adminSaveAgentSettings" type="button">保存智能体设置</button>
                 <button id="adminReloadAgentSettings" type="button">重新读取</button>
@@ -254,7 +264,7 @@
               </div>
               <span id="adminTaskPromptStatus" class="status-badge">未读取</span>
             </div>
-            <p class="helper-text">这里配置网站每类任务发给 PicoClaw API Bridge 的任务名、Prompt 和可选技能路由。“允许调用的 PicoClaw 技能”可以留空，留空时由 Prompt 明确规则并让 PicoClaw/Bridge 自行选择合适技能；填写时作为优先或限定的技能列表传给智能体接口。</p>
+            <p class="helper-text">这里配置每类任务的任务名、研究目标和可选技能/工具。技能留空时，当前智能体可自行选择已安装的合适能力；不支持工具的供应商会自动忽略该字段。</p>
             <div class="admin-toolbar prompt-toolbar">
               <label>
                 任务筛选
@@ -274,6 +284,43 @@
             <div class="admin-actions">
               <button id="adminSaveTaskPrompts" type="button">保存任务 Prompt</button>
               <button id="adminReloadTaskPrompts" type="button">重新读取</button>
+            </div>
+          </section>
+
+          <section id="stockMastersSettings" class="admin-panel muted-panel" data-admin-section="masters" hidden>
+            <div class="section-head">
+              <div>
+                <p class="section-kicker">Master Registry</p>
+                <h2>大师点评配置</h2>
+              </div>
+              <span id="stockMastersStatus" class="status-badge">待读取</span>
+            </div>
+            <p class="helper-text">配置前台可选择的大师、对应智能体 skill、点评框架和启用状态。skill 名称仅作为后台受控配置，不接受前台直接传入。</p>
+            <div id="stockMastersList" class="stock-masters-list" aria-live="polite"></div>
+            <div class="admin-actions">
+              <button id="addStockMaster" type="button">新增大师</button>
+              <button id="saveStockMasters" type="button">保存大师配置</button>
+              <button id="reloadStockMasters" type="button">重新读取</button>
+            </div>
+          </section>
+
+          <section id="siteNavigationSettings" class="admin-panel muted-panel" data-admin-section="system" hidden>
+            <div class="section-head">
+              <div>
+                <p class="section-kicker">Site Navigation</p>
+                <h2>站点导航</h2>
+                <p>配置前台顶部“日志”入口。留空并保存即可隐藏该入口。</p>
+              </div>
+              <span id="siteNavigationStatus" class="status-badge">未读取</span>
+            </div>
+            <div class="admin-settings-form">
+              <label>日志链接地址
+                <input id="siteLogUrl" type="url" inputmode="url" placeholder="https://example.com/logs" />
+              </label>
+            </div>
+            <div class="admin-actions">
+              <button id="saveSiteNavigation" type="button">保存导航配置</button>
+              <button id="reloadSiteNavigation" type="button">重新读取</button>
             </div>
           </section>
 
@@ -373,6 +420,15 @@
               </label>
               <label class="check-row"><input id="stockPublicFallbackEnabled" type="checkbox" checked /> 个股行情允许东方财富公开行情兜底</label>
             </div>
+            <div class="admin-settings-form">
+              <label>个股研究数据源
+                <select id="stockResearchProvider"><option value="tushare">Tushare Pro</option><option value="public">东方财富公开行情</option><option value="agent_mcp">智能体 MCP 补充</option></select>
+              </label>
+              <label>MCP 数据服务
+                <select id="stockMcpSource"><option value="investoday">investoday</option><option value="mymcp">myMCP</option><option value="tdx-finance">tdx-finance</option><option value="mx-ds-mcp">mx-ds-mcp</option></select>
+              </label>
+              <label class="check-row"><input id="stockADataFallbackEnabled" type="checkbox" checked /> MCP 缺失时使用 a-stock-data 技能兜底</label>
+            </div>
             <p id="marketChartProviderHint" class="helper-text"></p>
             <div id="stockDataModuleStatus" class="data-module-status admin-data-modules" aria-label="个股数据模块状态"></div>
             <div class="admin-actions">
@@ -387,7 +443,7 @@
               <span id="adminStockJobsStatus" class="status-badge">读取中</span>
             </div>
             <div class="admin-toolbar stock-job-toolbar"><label>任务状态<select id="adminStockJobStatusFilter"><option value="">全部状态</option><option value="queued">排队中</option><option value="running">分析中</option><option value="completed">已完成</option><option value="needs_review">需复核</option><option value="failed">失败</option></select></label><button id="adminRefreshStockJobs" type="button">刷新请求</button></div>
-            <div class="stock-job-table-wrap"><table class="stock-job-table"><thead><tr><th>股票</th><th>请求用户</th><th>状态</th><th>请求时间</th><th>完成/更新时间</th><th>处理说明</th><th>操作</th></tr></thead><tbody id="adminStockJobsList" aria-live="polite"></tbody></table></div>
+            <div class="stock-job-table-wrap"><table class="stock-job-table"><thead><tr><th>股票</th><th>请求用户</th><th>状态</th><th>数据与复评</th><th>请求时间</th><th>完成/更新时间</th><th>处理说明</th><th>操作</th></tr></thead><tbody id="adminStockJobsList" aria-live="polite"></tbody></table></div>
           </section>
 
           <section id="collectionSettings" class="admin-panel muted-panel" data-admin-section="calendar">
@@ -486,6 +542,20 @@
             <div class="member-exchange-actions"><button id="memberSaveRules" type="button">保存兑换规则</button></div>
           </section>
 
+          <section id="referralOperations" class="admin-panel muted-panel" data-admin-section="member">
+            <div class="section-head"><div><p class="section-kicker">Referral Operations</p><h2>邀请注册记录</h2><p>查看邀请码带来的注册与奖励积分。邀请关系只读，异常情况通过会员积分调整或账户暂停处理。</p></div><span id="referralAdminStatus" class="status-badge">未读取</span></div>
+            <div class="admin-toolbar member-toolbar"><label>邀请码或邮箱<input id="referralSearch" type="search" placeholder="邀请码、邀请人或新会员邮箱" /></label><button id="referralSearchButton" type="button">查询记录</button></div>
+            <div id="referralAdminList" class="card-code-admin-list" aria-live="polite"></div>
+          </section>
+
+          <section id="cardCodeOperations" class="admin-panel muted-panel" data-admin-section="member">
+            <div class="section-head"><div><p class="section-kicker">Card Code Operations</p><h2>卡密会员运营</h2><p>生成后立即下载一次性 CSV 并导入链动小铺。系统仅保存卡密哈希，未下载的批次在服务重启后应作废重建。</p></div><span id="cardCodeAdminStatus" class="status-badge">未读取</span></div>
+            <div id="cardCodePlanSettings" class="card-code-plan-settings"></div>
+            <div class="card-code-create-form"><label>套餐<select id="cardCodePlanSelect"><option value="monthly">月卡</option><option value="quarterly">季卡</option><option value="yearly">年卡</option></select></label><label>数量<input id="cardCodeQuantity" type="number" min="1" max="10000" value="10" /></label><label>运营备注<input id="cardCodeBatchNote" type="text" maxlength="500" placeholder="例如：链动小铺 8 月首批" /></label><button id="createCardCodeBatch" type="button">生成并下载卡密</button></div>
+            <div class="card-code-admin-grid"><div><h3>卡密批次</h3><div id="cardCodeBatchList" class="card-code-admin-list"></div></div><div><h3>核销记录</h3><div class="card-code-search"><input id="cardCodeRedemptionSearch" type="search" placeholder="邮箱或掩码卡密" /><button id="searchCardCodeRedemptions" type="button">查询</button></div><div id="cardCodeRedemptionList" class="card-code-admin-list"></div></div></div>
+            <div><h3>未使用卡密</h3><div id="cardCodeInventoryList" class="card-code-admin-list"></div></div>
+          </section>
+
           <section id="marketActivityAdmin" class="admin-panel muted-panel" data-admin-section="member">
             <div class="section-head"><div><p class="section-kicker">Market Activity</p><h2>签到与猜涨跌活动记录</h2><p>只读查看上证指数竞猜轮次、参与人数、结算结果与异常信息。</p></div><button id="adminRefreshMarketActivity" type="button">刷新记录</button></div>
             <div id="adminMarketActivityList" class="market-activity-admin-list" aria-live="polite">正在读取活动记录。</div>
@@ -510,6 +580,6 @@
       </footer>
     </main>
 
-    <script src="./admin.js?v=20260804-market-activity-1"></script>
+    <script src="./admin.js?v=20260825-api-8101-1"></script>
   </body>
 </html>

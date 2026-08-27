@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>会员服务 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260804-member-search-removed-1" />
+    <link rel="stylesheet" href="./styles.css?v=20260822-ask-history-4" />
   </head>
   <body>
     <header class="topbar">
@@ -17,51 +17,42 @@
 
     <main id="top">
       <section class="hero member-hero">
-        <div class="hero-copy"><p class="eyebrow">Member Services</p><h1>会员专属 AI 服务</h1><p class="lede">会员可获得更高的财经问答额度、个性化个股分析能力，以及每日 1 支股票分析报告的邮箱推送。</p><div class="hero-actions"><a class="secondary-button" href="#memberAsk">问一个财经问题</a><a class="link-button" href="#subscribe">邮箱订阅报告</a></div></div>
-        <div class="query-panel"><p class="section-kicker">我的权益</p><div class="market-board member-benefits"><div class="metric"><span id="memberLevel">正在读取</span><strong id="memberExpiry">--</strong></div><div class="metric"><span>积分余额</span><strong id="memberPoints">--</strong></div><div class="metric"><span>个股分析</span><strong id="memberStockQuota">--</strong></div><div class="metric"><span>财经问答</span><strong id="memberQuestionQuota">--</strong></div><div class="metric"><span>量化选股</span><strong id="memberScreeningQuota">--</strong></div></div><div class="admin-actions"><button id="memberCheckIn" type="button">每日签到</button><button id="memberRefresh" type="button">刷新权益</button></div><p id="memberStatusMessage" class="helper-text"></p></div>
+        <div class="hero-copy"><p class="eyebrow">Member Services</p><h1>会员专属 AI 服务</h1><p class="lede">围绕公开市场信息，获得财经问题的研究辅助与合规化解读。</p></div>
       </section>
 
       <section id="memberAsk" class="member-service-section">
-        <div><p class="section-kicker">财经问答</p><h2>问一个财经股票相关的问题</h2><p class="lede">后台预留 OpenClaw / OpenAI Agent / MCP 工具链接口，可结合行情、公告、新闻、搜索和舆情信息回答宽泛财经问题。</p></div>
-        <form id="askForm" class="member-panel"><label for="askInput">你的问题</label><textarea id="askInput" rows="5" placeholder="例如：A股现在更适合看成长还是红利？新能源车产业链最近怎么看？"></textarea><div class="quota-strip dialog-quota"><span>今日剩余问答 <strong id="freeAskQuota">--</strong> 次</span></div><button id="askSubmit" type="submit">提交问题</button><div id="askAnswer" class="ask-answer">AI 回答会显示在这里。</div></form>
-      </section>
-
-      <section id="stockPicker" class="stock-picker-section">
-        <div class="section-head"><div><p class="section-kicker">Quant Screener</p><h2>会员量化选股</h2><p class="lede">根据市值、估值、盈利质量、动量和行业偏好做简单筛选，生成候选股票池供后续 AI 深度分析。</p></div><span class="status-badge">会员功能</span></div>
-        <form id="stockPickerForm" class="screener-panel" aria-label="会员量化选股条件">
-          <div class="quota-strip screener-quota"><span>今日剩余选股 <strong id="freeScreenerQuota">--</strong> 次</span></div>
-          <label for="screenerMarketCap">市值范围<select id="screenerMarketCap"><option value="large">大市值稳健</option><option value="mid">中等市值成长</option><option value="small">小市值高弹性</option></select></label>
-          <label for="screenerValuation">估值条件<select id="screenerValuation"><option value="low">低估值</option><option value="reasonable">估值合理</option><option value="growth">成长溢价</option></select></label>
-          <label for="screenerProfit">盈利质量<select id="screenerProfit"><option value="cashflow">现金流稳定</option><option value="roe">ROE 较高</option><option value="turnaround">盈利改善</option></select></label>
-          <label for="screenerMomentum">近 20 日表现<select id="screenerMomentum"><option value="steady">走势稳健</option><option value="breakout">放量突破</option><option value="pullback">回调企稳</option></select></label>
-          <label for="screenerIndustry">行业偏好<select id="screenerIndustry"><option value="all">不限行业</option><option value="dividend">高股息/央国企</option><option value="tech">科技成长</option><option value="consumer">消费医药</option></select></label>
-          <button type="submit">生成候选池</button>
-        </form>
-        <div id="screenerResults" class="screener-results" aria-live="polite"></div>
-      </section>
-
-      <section class="member-service-section">
-        <div><p class="section-kicker">Points Exchange</p><h2>积分兑换服务额度</h2><p class="lede">兑换仅增加当日对应服务次数，规则由后台统一管理。</p></div>
-        <div id="memberExchangeRules" class="search-link-grid" aria-live="polite"></div>
-        <div><p class="section-kicker">积分流水</p><div id="memberPointLedger" class="admin-rule-list">正在读取积分流水。</div></div>
+        <div><p class="section-kicker">财经问答</p><h2>问一个财经股票相关的问题</h2><p class="lede">专业股票财经智能体</p></div>
+        <form id="askForm" class="member-panel"><label for="askInput">你的问题</label><textarea id="askInput" rows="4" placeholder="例如：A股现在更适合看成长还是红利？新能源车产业链最近怎么看？"></textarea><div class="member-ask-controls"><div class="quota-strip dialog-quota"><span id="askQuotaLabel">剩余赠送问答 <strong id="freeAskQuota">--</strong> 次</span></div><button id="askSubmit" type="submit">提交问题</button></div></form>
+        <section id="askAnswer" class="ask-answer member-ask-answer" aria-live="polite" hidden></section>
+        <section id="askHistory" class="ask-history" hidden aria-label="最近问答"></section>
       </section>
 
       <section id="recharge" class="recharge-section">
-        <div><p class="section-kicker">Recharge</p><h2>会员充值服务</h2><p>充值、订单与支付记录将在此处统一管理；当前支付功能尚未开放。</p></div>
-        <span class="status-badge">即将开放</span>
+        <div><p class="section-kicker">Membership</p><h2>开通付费会员</h2><p>在链动小铺购买卡密后，登录本网站核销即可开通或续期。卡密一次性使用，未使用卡密自发码日起 12 个月内有效。</p></div>
+        <div id="membershipPlans" class="membership-plan-list" aria-live="polite"></div>
+        <div class="card-code-actions"><div><a class="solid-button" href="https://pay.ldxp.cn/shop/DA3HV07I" target="_blank" rel="noreferrer">前往链动小铺购买</a><button id="showCardCodeRedeem" class="secondary-button" type="button">我已购买卡密</button></div><form id="cardCodeRedeemForm" hidden><label for="cardCodeInput">输入卡密</label><div><input id="cardCodeInput" type="text" maxlength="80" autocomplete="off" placeholder="ZYGP-XXXX-XXXX-XXXX-XXXX" /><button id="cardCodeRedeemSubmit" type="submit">核销开通</button></div></form><p id="cardCodeRedeemMessage" class="helper-text"></p></div>
+        <div id="cardCodeHistory" class="card-code-history" hidden></div>
       </section>
 
-      <section id="subscribe" class="subscribe-section">
-        <div><p class="section-kicker">邮件订阅</p><h2>每天推送 1 支股票的分析报告到邮箱</h2><p class="lede">仅限付费用户订阅。后端可以定时选择股票池中的 1 支股票，生成报告后发送到邮箱。</p></div>
-        <form id="subscribeForm" class="subscribe-panel"><label for="subscribeEmail">邮箱地址</label><div class="subscribe-row"><input id="subscribeEmail" type="email" placeholder="name@example.com" autocomplete="email" /><button type="submit">开通订阅</button></div><p class="helper-text">订阅后系统会每天推送 1 支股票分析报告，支持取消订阅。</p></form>
+      <section class="member-tools-section" aria-label="邀请与积分服务">
+        <article class="member-tool">
+          <p class="section-kicker">Referral</p><h2>邀请好友</h2><p>好友通过邀请码或邀请链接注册后，双方各获得 20 积分。</p>
+          <div class="referral-code-row"><input id="referralCode" type="text" readonly value="--" aria-label="我的邀请码" /><button id="copyReferralCode" type="button">复制邀请码</button></div>
+          <button id="copyReferralLink" class="secondary-button" type="button">复制邀请链接</button>
+          <div class="referral-stats"><span>已邀请 <strong id="referralCount">0</strong> 人</span><span>获得 <strong id="referralRewardPoints">0</strong> 积分</span></div>
+          <div id="referralHistory" class="referral-history"></div><p id="referralMessage" class="helper-text"></p>
+        </article>
+        <article class="member-tool">
+          <p class="section-kicker">Points</p><h2>积分兑换</h2><p>当前积分 <strong id="memberPoints">--</strong> 分。可兑换个股分析和财经问答的额外服务次数。</p>
+          <div id="memberExchangeRules" class="member-exchange-actions member-exchange-actions-left"></div>
+          <p class="helper-text">兑换后立即增加当天对应服务次数。</p>
+        </article>
       </section>
-
-      <section id="pricing" class="pricing-section"><div><p class="section-kicker">会员权益</p><h2>先验证付费价值，再扩展小程序</h2></div><div class="pricing-grid"><article class="plan-card"><h3>免费用户</h3><p class="price">0 元</p><p>每天 3 次标准报告，1 次财经问答，1 次量化选股，适合轻量查询和体验。</p></article><article class="plan-card featured"><h3>会员用户</h3><p class="price">待定</p><p>每天 10 次报告，5 次财经问答，5 次量化选股，支持持仓占比、盈亏比例和邮件订阅。</p></article></div></section>
 
       <footer id="compliance" class="site-footer"><p>合规提示：本服务由 AI 基于公开信息和第三方数据自动生成内容，仅用于信息整理和学习参考，不构成任何投资建议、收益承诺或交易依据。证券市场有风险，投资需谨慎。</p></footer>
     </main>
 
-    <script src="./app.js?v=20260804-member-search-removed-1"></script>
+    <script src="./app.js?v=20260825-api-8101-1"></script>
   </body>
 </html>
 

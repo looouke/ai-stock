@@ -3,11 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 import json
+import time
+import uuid
 from pathlib import Path
 import re
 from urllib.parse import urlsplit, urlunsplit
 
-from app.agents.openclaw_client import OpenClawAgentClient
+from app.agents.unified_client import create_agent_client
 from app.core.config import settings
 from app.models.schemas import (
     AdminCalendarActionResponse,
@@ -38,7 +40,7 @@ class CalendarDayBundle:
 
 
 class CalendarService:
-    _AGENT_SOURCE_LABEL = "PicoClaw 智能体"
+    _AGENT_SOURCE_LABEL = "智能体来源"
     _AGENT_INTERNAL_SOURCES = {
         "agent",
         "agent 智能体补充",
@@ -73,6 +75,9 @@ class CalendarService:
         self._published_ids_by_date: dict[str, set[str]] = {}
         self._summaries_by_date: dict[str, CalendarSummary] = {}
         self._collection_settings = AdminCalendarCollectionSettings()
+        self._last_collection_diagnostics: list[str] = []
+        self._last_collection_run_id: str | None = None
+        self._last_collection_channels: list[dict[str, object]] = []
         self._content_service = None
         self._store_path = Path(__file__).resolve().parents[2] / "data" / "calendar_review_store.json"
         self._load_store()
@@ -316,29 +321,29 @@ class CalendarService:
         return CalendarEventsResponse(date=event_date, count=len(bundle.events), events=bundle.events)
 
     async def collect_for_review(self, event_date: str) -> AdminCalendarNewsResponse:
+        run_id = uuid.uuid4().hex[:12]
+        self._last_collection_run_id = run_id
         events = await self._collect_from_sources(event_date)
-        if not events:
-            bundle = self._bundles.get(event_date) or self._bundles["2026-06-11"]
-            events = bundle.events
         now = datetime.now().isoformat(timespec="seconds")
+        collected_items: list[AdminCalendarNewsItem] = []
         for event in self._dedupe_events(events):
-            if event.id in self._review_pool:
-                if event.id.startswith("agent-"):
-                    existing_data = self._review_pool[event.id].model_dump()
-                    existing_data["source_name"] = self._AGENT_SOURCE_LABEL
-                    existing_data["tags"] = self._merge_tags(
-                        existing_data.get("tags"),
-                        [event.source_name, self._AGENT_SOURCE_LABEL],
-                    )
-                    self._review_pool[event.id] = AdminCalendarNewsItem(**existing_data)
-                continue
             data = event.model_dump()
+            data["collection_run_id"] = run_id
             data["source_name"] = self._normalize_review_source_name(data.get("source_name"))
             data["source_quality"] = (
-                self._infer_source_quality(data.get("source_name"), data.get("source_url"))
-                if data.get("source_url")
-                else "unverified"
+                self._infer_source_quality(data.get("evidence_source_name") or data.get("source_name"), data.get("source_url"))
+                if data.get("source_url") else "unverified"
             )
+            if event.id in self._review_pool:
+                existing_data = self._review_pool[event.id].model_dump()
+                for key, value in data.items():
+                    if value not in (None, "", [], {}):
+                        existing_data[key] = value
+                existing_data["tags"] = self._merge_tags(existing_data.get("tags"), data.get("tags") or [])
+                existing_data["collected_at"] = now
+                self._review_pool[event.id] = AdminCalendarNewsItem(**existing_data)
+                collected_items.append(self._normalize_review_item_for_display(self._review_pool[event.id]))
+                continue
             self._review_pool[event.id] = AdminCalendarNewsItem(
                 **data,
                 item_kind="news",
@@ -347,8 +352,17 @@ class CalendarService:
                 review_note="待管理员审核",
                 collected_at=now,
             )
+            collected_items.append(self._normalize_review_item_for_display(self._review_pool[event.id]))
         self._save_store()
-        return self.list_review_items(event_date)
+        return AdminCalendarNewsResponse(
+            date=event_date,
+            count=len(collected_items),
+            items=collected_items,
+            diagnostics=self._last_collection_diagnostics or ["本次未启用任何采集通道。"],
+            collection_run_id=run_id,
+            enabled_channels=[str(item.get("channel")) for item in self._last_collection_channels],
+            channel_results=self._last_collection_channels,
+        )
 
     async def extract_events_for_review(self, event_date: str) -> AdminCalendarNewsResponse:
         source_items = [
@@ -599,6 +613,8 @@ class CalendarService:
     async def _collect_from_sources(self, event_date: str) -> list[CalendarEvent]:
         collection_settings = self._collection_settings
         collected: list[CalendarEvent] = []
+        diagnostics: list[str] = []
+        channel_results: list[dict[str, object]] = []
         unified_query = collection_settings.collection_query_template
         source_jobs = [
             (
@@ -617,19 +633,33 @@ class CalendarService:
                 collection_settings.agent_query_template,
             ),
         ]
-        for enabled, source, query_template in source_jobs:
+        source_labels = ["Tavily 搜索", "百度 AI 搜索", "智能体补充源"]
+        for index, (enabled, source, query_template) in enumerate(source_jobs):
             if not enabled:
                 continue
+            started_at = time.monotonic()
             try:
-                collected.extend(
-                    await source.collect(
-                        event_date,
-                        query_template,
-                        collection_settings.max_results_per_source,
-                    )
+                source_events = await source.collect(
+                    event_date,
+                    query_template,
+                    collection_settings.max_results_per_source,
                 )
-            except Exception:
-                continue
+                collected.extend(source_events)
+                result = {
+                    "channel": ("tavily", "baidu", "agent")[index],
+                    "label": source_labels[index], "count": len(source_events),
+                    "elapsed_ms": round((time.monotonic() - started_at) * 1000, 1),
+                    "status": "ok" if source_events else "empty",
+                }
+                if index == 2 and getattr(source, "last_diagnostic", None):
+                    result.update(source.last_diagnostic)
+                channel_results.append(result)
+                status_note = f"，智能体状态 {result['agent_status']}" if result.get("agent_status") else ""
+                diagnostics.append(f"{source_labels[index]}：获取 {len(source_events)} 条，耗时 {result['elapsed_ms']}ms{status_note}")
+            except Exception as exc:
+                elapsed_ms = round((time.monotonic() - started_at) * 1000, 1)
+                channel_results.append({"channel": ("tavily", "baidu", "agent")[index], "label": source_labels[index], "count": 0, "elapsed_ms": elapsed_ms, "status": "failed", "error": type(exc).__name__})
+                diagnostics.append(f"{source_labels[index]}：调用失败（{type(exc).__name__}）")
         if collection_settings.fixed_page_sources_enabled:
             try:
                 fixed_source = FixedPageCalendarNewsSource(collection_settings.fixed_page_sources)
@@ -640,14 +670,17 @@ class CalendarService:
                         collection_settings.max_results_per_source,
                     )
                 )
-            except Exception:
-                pass
+                diagnostics.append("指定网页来源：采集完成")
+            except Exception as exc:
+                diagnostics.append(f"指定网页来源：调用失败（{type(exc).__name__}）")
+        self._last_collection_diagnostics = diagnostics
+        self._last_collection_channels = channel_results
         return collected
 
     async def _generate_summary_from_events(self, event_date: str, events: list[CalendarEvent]) -> CalendarSummary:
         agent_settings = self._content_service.get_agent_settings() if self._content_service else None
         endpoint = agent_settings.endpoint if agent_settings and agent_settings.enabled else settings.openclaw_endpoint
-        if endpoint:
+        if agent_settings and agent_settings.enabled and (agent_settings.provider in {"mock", "hermes_local"} or endpoint):
             try:
                 return await self._generate_summary_with_agent(event_date, events)
             except Exception:
@@ -662,7 +695,7 @@ class CalendarService:
         agent_settings = self._content_service.get_agent_settings() if self._content_service else None
         task_config = self._content_service.get_agent_task_prompt("calendar_event_extract") if self._content_service else None
         endpoint = agent_settings.endpoint if agent_settings and agent_settings.enabled else settings.openclaw_endpoint
-        if not endpoint:
+        if not agent_settings or not agent_settings.enabled or (agent_settings.provider not in {"mock", "hermes_local"} and not endpoint):
             return self._extract_calendar_events_locally(event_date, source_items)
         api_key = agent_settings.api_key if agent_settings and agent_settings.enabled else settings.openclaw_api_key
         timeout_seconds = agent_settings.timeout_seconds if agent_settings and agent_settings.enabled else settings.openclaw_timeout_seconds
@@ -677,11 +710,7 @@ class CalendarService:
             "If exact time is unknown, use 待公布 or 全天.",
             "Do not invent unsupported events; every event needs source_ids or source_urls.",
         ]
-        client = OpenClawAgentClient(
-            endpoint,
-            api_key=api_key or None,
-            timeout_seconds=timeout_seconds,
-        )
+        client = create_agent_client(agent_settings, timeout_seconds=timeout_seconds)
         try:
             data = await client.run_task(
                 task_name,
@@ -820,11 +849,7 @@ class CalendarService:
             "Return one headline and exactly three bullet points.",
             "Include uncertainty and avoid investment advice.",
         ]
-        client = OpenClawAgentClient(
-            endpoint,
-            api_key=api_key or None,
-            timeout_seconds=timeout_seconds,
-        )
+        client = create_agent_client(agent_settings, timeout_seconds=timeout_seconds)
         data = await client.run_task(
             task_name,
             input_payload={

@@ -43,6 +43,7 @@
             <span id="marketStyle">风格：--</span>
             <span id="marketRisk">风险：--</span>
           </div>
+          <div id="marketSnapshotList" class="market-snapshot-list" aria-label="三大指数快照"></div>
         </div>
         <div class="kline-panel" aria-label="大盘真实日K线图">
           <div class="market-tabs" role="tablist" aria-label="大盘市场切换">
@@ -81,6 +82,10 @@
           <p class="section-kicker">AI Report</p>
           <h2 id="marketReportTitle">完整分析报告</h2>
           <div id="marketReportSections" class="report-grid"><p class="muted-text">正在读取报告正文。</p></div>
+          <section id="marketSourcesSection" class="market-sources" aria-label="报告来源" hidden>
+            <h3>核验来源</h3>
+            <div id="marketSources" class="market-source-list"></div>
+          </section>
         </div>
       </section>
 
@@ -89,6 +94,6 @@
       </footer>
     </main>
 
-    <script src="./app.js?v=20260804-account-menu-2"></script>
+    <script src="./app.js?v=20260825-api-8101-1"></script>
   </body>
 </html>

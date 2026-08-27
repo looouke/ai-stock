@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from app.agents.openclaw_client import OpenClawAgentClient
+from app.agents.unified_client import create_agent_client
 from app.compliance.guard import DISCLAIMER, review_text, soften_compliance_risk
 from app.services.admin_content_service import AdminContentService
 from app.models.schemas import QuestionRequest, QuestionResponse
@@ -27,13 +27,9 @@ class QuestionService:
         content = AdminContentService()
         cfg = content.get_agent_settings()
         route = content.get_agent_task_prompt("question")
-        if not cfg.enabled or not cfg.endpoint or not route or not route.enabled:
+        if not cfg.enabled or (cfg.provider not in {"mock", "hermes_local"} and not cfg.endpoint) or not route or not route.enabled:
             return None
-        client = OpenClawAgentClient(
-            cfg.endpoint,
-            api_key=cfg.api_key or None,
-            timeout_seconds=cfg.timeout_seconds,
-        )
+        client = create_agent_client(cfg, timeout_seconds=cfg.timeout_seconds)
         output_schema = {
             "answer": "string",
             "key_points": ["string"],
@@ -54,7 +50,18 @@ class QuestionService:
             )
         except Exception:
             return None
-        answer = data.get("answer")
+        answer = data.get("answer") or data.get("summary") or data.get("content")
+        if not isinstance(answer, str) or not answer.strip():
+            sections = data.get("sections") or data.get("blocks") or []
+            if isinstance(sections, list):
+                for section in sections:
+                    if isinstance(section, dict):
+                        candidate = section.get("body") or section.get("content") or section.get("summary")
+                    else:
+                        candidate = section
+                    if isinstance(candidate, str) and candidate.strip():
+                        answer = candidate
+                        break
         if not isinstance(answer, str) or not answer.strip():
             return None
         key_points = data.get("key_points") or []

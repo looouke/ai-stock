@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>注册 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260804-account-menu-2" />
+    <link rel="stylesheet" href="./styles.css?v=20260818-referral-1" />
   </head>
   <body>
     <header class="topbar">
@@ -39,6 +39,8 @@
           <input id="registerPassword" type="password" autocomplete="new-password" placeholder="至少 6 位" />
           <label for="registerConfirm">确认密码</label>
           <input id="registerConfirm" type="password" autocomplete="new-password" placeholder="再次输入密码" />
+          <label for="registerReferral">邀请码（可选）</label>
+          <input id="registerReferral" type="text" maxlength="64" autocomplete="off" placeholder="填写邀请码，双方各得 20 积分" />
           <label class="check-row consent-row"><input id="registerConsent" type="checkbox" /> <span>我已了解 AI 分析仅供参考，不构成投资建议。</span></label>
           <button type="submit">创建账户</button>
           <div id="registerMessage" class="auth-message">注册后默认获得免费用户额度。</div>
@@ -50,6 +52,6 @@
       </footer>
     </main>
 
-    <script src="./app.js?v=20260804-account-menu-2"></script>
+    <script src="./app.js?v=20260825-api-8101-1"></script>
   </body>
 </html>

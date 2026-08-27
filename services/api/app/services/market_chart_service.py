@@ -34,22 +34,29 @@ class MarketChartService:
         return str(secrets.get("tushare_token") or os.getenv("TUSHARE_TOKEN", "")).strip()
 
     def get_settings(self) -> dict[str, Any]:
-        default = {"provider": "eastmoney", "cache_seconds": 300, "intraday_cache_seconds": 60, "stock_public_fallback_enabled": True}
+        default = {"provider": "eastmoney", "stock_research_provider": "tushare", "mcp_source": "investoday", "cache_seconds": 300, "intraday_cache_seconds": 60, "stock_public_fallback_enabled": True, "stock_a_data_fallback_enabled": True, "stock_agent_mcp_precollect_enabled": False}
         try:
             saved = json.loads(self._settings_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             saved = {}
         provider = str(saved.get("provider") or default["provider"]).lower()
+        stock_research_provider = str(saved.get("stock_research_provider") or default["stock_research_provider"]).lower()
+        mcp_source = str(saved.get("mcp_source") or default["mcp_source"]).lower()
         cache_seconds = int(saved.get("cache_seconds") or default["cache_seconds"])
         intraday_cache_seconds = int(saved.get("intraday_cache_seconds") or default["intraday_cache_seconds"])
         tushare_configured = bool(self._tushare_token())
         stock_fallback = bool(saved.get("stock_public_fallback_enabled", True))
+        a_data_fallback = bool(saved.get("stock_a_data_fallback_enabled", True))
         return {
             "provider": provider if provider in self.PROVIDERS else default["provider"],
+            "stock_research_provider": stock_research_provider if stock_research_provider in {"public", "tushare", "agent_mcp"} else default["stock_research_provider"],
+            "mcp_source": mcp_source if mcp_source in {"mymcp", "investoday", "tdx-finance", "mx-ds-mcp"} else default["mcp_source"],
             "cache_seconds": max(30, min(cache_seconds, 3600)),
             "intraday_cache_seconds": max(15, min(intraday_cache_seconds, 600)),
             "tushare_configured": tushare_configured,
             "stock_public_fallback_enabled": stock_fallback,
+            "stock_a_data_fallback_enabled": a_data_fallback,
+            "stock_agent_mcp_precollect_enabled": bool(saved.get("stock_agent_mcp_precollect_enabled", False)),
             "stock_data_modules": {
                 "行情与技术": "已配置" if provider == "eastmoney" or tushare_configured or stock_fallback else "未配置",
                 "基本面与估值": "待接入",
@@ -66,15 +73,25 @@ class MarketChartService:
         intraday_cache_seconds: int = 60,
         tushare_token: str | None = None,
         stock_public_fallback_enabled: bool = True,
+        stock_research_provider: str = "tushare",
+        mcp_source: str = "investoday",
+        stock_a_data_fallback_enabled: bool = True,
     ) -> dict[str, Any]:
         provider = provider.lower().strip()
         if provider not in self.PROVIDERS:
             raise ValueError("Unsupported market chart provider")
+        if stock_research_provider not in {"public", "tushare", "agent_mcp"}:
+            raise ValueError("Unsupported stock research provider")
+        if mcp_source not in {"mymcp", "investoday", "tdx-finance", "mx-ds-mcp"}:
+            raise ValueError("Unsupported MCP source")
         payload = {
             "provider": provider,
+            "stock_research_provider": stock_research_provider,
+            "mcp_source": mcp_source,
             "cache_seconds": max(30, min(int(cache_seconds), 3600)),
             "intraday_cache_seconds": max(15, min(int(intraday_cache_seconds), 600)),
             "stock_public_fallback_enabled": bool(stock_public_fallback_enabled),
+            "stock_a_data_fallback_enabled": bool(stock_a_data_fallback_enabled),
         }
         self._settings_path.parent.mkdir(parents=True, exist_ok=True)
         self._settings_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

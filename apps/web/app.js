@@ -1,9 +1,15 @@
 (function () {
-  const CALENDAR_API_BASE = "http://127.0.0.1:8100/api/calendar";
-  const MARKET_API_BASE = "http://127.0.0.1:8100/api/market";
-  const AUTH_API_BASE = "http://127.0.0.1:8100/api/auth";
-  const STOCK_ANALYSIS_API_BASE = "http://127.0.0.1:8100/api/stock-analysis";
-  const MEMBERSHIP_API_BASE = "http://127.0.0.1:8100/api/membership";
+  // Keep the API host aligned with the page host. Cookies issued for localhost
+  // are not sent to 127.0.0.1 (and vice versa), even though both are local.
+  const API_HOST = window.location.hostname === "localhost" ? "localhost" : "127.0.0.1";
+  // 8100 is occupied by an unreplaceable legacy local process. The current
+  // website API runs on 8101 so newly submitted stock tasks use this build.
+  const API_BASE = `http://${API_HOST}:8101/api`;
+  const CALENDAR_API_BASE = `${API_BASE}/calendar`;
+  const MARKET_API_BASE = `${API_BASE}/market`;
+  const AUTH_API_BASE = `${API_BASE}/auth`;
+  const STOCK_ANALYSIS_API_BASE = `${API_BASE}/stock-analysis`;
+  const MEMBERSHIP_API_BASE = `${API_BASE}/membership`;
   const MARKET_ACTIVITY_API_BASE = `${MEMBERSHIP_API_BASE}/market-activity`;
 
   const eventCache = new Map();
@@ -11,6 +17,42 @@
   let activeChartMarket = "sh";
   let activeChartPeriod = "intraday";
   let activeChartIndicator = "macd";
+  let stockPersonalizationEnabled = false;
+  let stockAnalysisUser = null;
+  let askHistoryKey = "financeAskHistory:guest";
+  let activeStockJobId = "";
+  let activeMasterReviewId = "";
+
+  const STOCK_JOB_SESSION_KEY = "activeStockAnalysisJob";
+  const MASTER_REVIEW_SESSION_KEY = "activeStockMasterReview";
+
+  function taskProgressHtml(progress, fallbackMessage) {
+    const percent = Math.max(0, Math.min(100, Number(progress?.percent ?? 5)));
+    const stageNames = { queued: "等待任务", loading_data: "整理数据", collecting_evidence: "补充研究证据", generating_report: "生成研究报告", validating_report: "校验报告", saving_report: "保存报告", loading_evidence: "读取基础报告", applying_framework: "应用投资框架", generating_review: "生成大师点评", normalizing_review: "整理点评", completed: "已完成", needs_review: "等待复核", failed: "未完成" };
+    const stage = escapeHtml(stageNames[progress?.stage] || progress?.stage || "处理中");
+    const message = escapeHtml(progress?.message || fallbackMessage || "任务正在后台继续进行");
+    return `<div class="task-progress"><div class="task-progress-head"><strong>${stage}</strong><span>${percent}%</span></div><div class="task-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span style="width:${percent}%"></span></div><p>${message}</p></div>`;
+  }
+
+  function renderStockJobProgress(job) {
+    const box = document.getElementById("stockJobProgress");
+    if (!box) return;
+    const active = ["queued", "running"].includes(job?.status);
+    box.hidden = !active;
+    if (!active) return;
+    const progress = job.progress || { stage: job.status, percent: job.status === "queued" ? 5 : 15, message: "任务正在后台持续进行" };
+    const percent = Math.max(0, Math.min(100, Number(progress.percent || 5)));
+    const stage = document.getElementById("stockJobProgressStage");
+    const value = document.getElementById("stockJobProgressPercent");
+    const bar = document.getElementById("stockJobProgressBar");
+    const message = document.getElementById("stockJobProgressMessage");
+    const stageNames = { queued: "等待任务", loading_data: "整理数据", collecting_evidence: "补充研究证据", generating_report: "生成研究报告", validating_report: "校验报告", saving_report: "保存报告", completed: "已完成", needs_review: "等待复核", failed: "未完成" };
+    if (stage) stage.textContent = stageNames[progress.stage] || progress.stage || "处理中";
+    if (value) value.textContent = `${percent}%`;
+    if (bar) bar.style.width = `${percent}%`;
+    if (message) message.textContent = progress.message || "任务正在后台持续进行，离开或刷新后仍可自动恢复。";
+    box.querySelector("[role=progressbar]")?.setAttribute("aria-valuenow", String(percent));
+  }
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -59,10 +101,34 @@
     return `周${"日一二三四五六"[date.getDay()]}`;
   }
 
-  async function fetchJson(url) {
-    const response = await fetch(url, { cache: "no-store", credentials: "include" });
+  async function fetchJson(url, options = {}) {
+    const response = await fetch(url, { ...options, cache: "no-store", credentials: "include" });
     if (!response.ok) throw new Error(`Request failed: ${response.status}`);
     return response.json();
+  }
+
+  async function initSiteNavigation() {
+    const nav = document.querySelector(".topbar .nav");
+    if (!nav) return;
+    const existing = nav.querySelector("[data-site-log-link]");
+    try {
+      const data = await fetchJson(`${API_BASE}/admin/site-navigation`);
+      const url = String(data?.log_url || "").trim();
+      if (!/^https?:\/\//i.test(url)) {
+        existing?.remove();
+        return;
+      }
+      const link = existing || document.createElement("a");
+      link.dataset.siteLogLink = "true";
+      link.href = url;
+      link.textContent = "日志";
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      if (!existing) nav.append(link);
+    } catch (error) {
+      // The rest of the public navigation remains usable if the API is down.
+      existing?.remove();
+    }
   }
 
   function normalizeEvent(event) {
@@ -279,11 +345,19 @@
   }
 
   async function authRequest(path, options = {}) {
-    const response = await fetch(`${AUTH_API_BASE}${path}`, {
-      ...options,
-      credentials: "include",
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) }
-    });
+    let response;
+    try {
+      response = await fetch(`${AUTH_API_BASE}${path}`, {
+        ...options,
+        credentials: "include",
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+      });
+    } catch (cause) {
+      const error = new Error("无法连接网站 API 服务，请确认 8101 端口已启动后重试。");
+      error.status = 0;
+      error.cause = cause;
+      throw error;
+    }
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = new Error(data.detail || "请求失败");
@@ -311,11 +385,137 @@
     return data;
   }
 
+  async function questionRequest(question) {
+    const requestOptions = {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question })
+    };
+    let response;
+    try {
+      response = await fetch(`${API_BASE}/questions`, requestOptions);
+    } catch (firstError) {
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      try {
+        response = await fetch(`${API_BASE}/questions`, requestOptions);
+      } catch (secondError) {
+        const error = new Error("财经问答服务暂时无法连接，请确认网站 API 服务已启动后重试。");
+        error.status = 0;
+        throw error;
+      }
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.detail || (response.status === 401 ? "登录状态已失效，请重新登录后再提问。" : "财经问答暂时无法生成，请稍后重试。"));
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function renderQuestionAnswer(target, content, state = "answer", compact = false) {
+    if (!target) return;
+    target.hidden = false;
+    target.className = compact
+      ? `ask-history-answer-slot ask-answer ask-history-answer-panel answer-state-${state}`
+      : `ask-answer member-ask-answer answer-state-${state}`;
+    if (state === "loading") {
+      target.innerHTML = '<div class="answer-loading"><span></span><p>\u667a\u80fd\u4f53\u6b63\u5728\u68c0\u7d22\u5e76\u6574\u7406\u516c\u5f00\u4fe1\u606f...</p></div>';
+      return;
+    }
+    if (state === "error") {
+      target.innerHTML = `<div class="answer-error"><strong>\u672c\u6b21\u95ee\u7b54\u672a\u5b8c\u6210</strong><p>${escapeHtml(String(content || "\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"))}</p></div>`;
+      return;
+    }
+    const text = String(content || "").replace(/\r/g, "").trim();
+    if (!text) { target.hidden = true; return; }
+    const normalized = text
+      .replace(/([\u3002\uff1b])\s*(?=\d{1,2}[.\u3001]\s*)/g, "$1\n")
+      .replace(/([\u3002\uff1b])\s*(?=[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+[\u3001.]\s*)/g, "$1\n");
+    const lines = normalized.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+    const isListItem = (line) => /^(?:\d{1,2}[.\u3001]|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+[\u3001.]|[-\u2022])\s*/.test(line);
+    const isHeading = (line) => /^(?:\u6838\u5fc3\u7ed3\u8bba|\u7ed3\u8bba|\u903b\u8f91|\u5173\u6ce8|\u98ce\u9669|\u50ac\u5316|\u5f85\u9a8c\u8bc1|\u5efa\u8bae)[\uff1a:]/.test(line);
+    const first = lines.find((line) => !isListItem(line) && !isHeading(line)) || lines[0];
+    const groups = [];
+    let current = { title: "", paragraphs: [], items: [] };
+    const flush = () => { if (current.title || current.paragraphs.length || current.items.length) groups.push(current); current = { title: "", paragraphs: [], items: [] }; };
+    lines.slice(lines.indexOf(first) + 1).forEach((line) => {
+      if (isHeading(line)) { flush(); current.title = line.replace(/[\uff1a:].*$/, ""); }
+      else if (isListItem(line)) current.items.push(line.replace(/^(?:\d{1,2}[.\u3001]|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+[\u3001.]|[-\u2022])\s*/, ""));
+      else current.paragraphs.push(line);
+    });
+    flush();
+    const groupHtml = groups.map((group) => `<section class="answer-group">${group.title ? `<h4>${escapeHtml(group.title)}</h4>` : ""}${group.paragraphs.map((item) => `<p>${escapeHtml(item)}</p>`).join("")}${group.items.length ? `<ol>${group.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ol>` : ""}</section>`).join("");
+    target.innerHTML = `<header class="answer-header"><span>\u7814\u7a76\u7b54\u590d</span></header><div class="answer-lead">${escapeHtml(first)}</div><div class="answer-content">${groupHtml || `<p>${escapeHtml(text)}</p>`}</div><footer>\u57fa\u4e8e\u516c\u5f00\u4fe1\u606f\u7684\u7814\u7a76\u8f85\u52a9\uff0c\u4ec5\u4f9b\u53c2\u8003\uff0c\u4e0d\u6784\u6210\u6295\u8d44\u5efa\u8bae\u3002</footer>`;
+  }
+
   function setAuthMessage(id, text, kind = "") {
     const node = document.getElementById(id);
     if (!node) return;
     node.textContent = text;
     node.className = `auth-message ${kind}`.trim();
+  }
+
+  function readAskHistory() {
+    try {
+      const value = JSON.parse(localStorage.getItem(askHistoryKey) || "[]");
+      return Array.isArray(value) ? value.filter((item) => item && item.question && item.answer).slice(0, 20) : [];
+    } catch (error) { return []; }
+  }
+
+  function saveAskHistory(question, answer) {
+    const items = readAskHistory().filter((item) => item.question !== question);
+    items.unshift({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, question: String(question).slice(0, 500), answer: String(answer).slice(0, 12000), created_at: new Date().toISOString() });
+    try { localStorage.setItem(askHistoryKey, JSON.stringify(items.slice(0, 20))); } catch (error) { /* local storage may be disabled */ }
+    renderAskHistory();
+  }
+
+  function renderAskHistory() {
+    const target = document.getElementById("askHistory");
+    if (!target) return;
+    const items = readAskHistory();
+    target.hidden = !items.length;
+    if (!items.length) { target.innerHTML = ""; return; }
+    target.innerHTML = `<header class="ask-history-head"><div><h3>最近问答</h3><p>点击问题查看回答</p></div><button type="button" class="link-button" data-clear-ask-history>清空历史</button></header><nav class="ask-history-list" aria-label="最近问题">${items.map((item) => `<div class="ask-history-item"><button type="button" class="ask-history-link" data-open-ask="${escapeHtml(item.id)}" aria-expanded="false"><span>${escapeHtml(item.question)}</span><b aria-hidden="true">›</b></button><div class="ask-history-item-meta"><time>${escapeHtml(new Date(item.created_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }))}</time><button type="button" class="ask-history-delete" data-delete-ask="${escapeHtml(item.id)}" aria-label="删除这条问答">删除</button></div><section class="ask-history-answer-slot" hidden></section></div>`).join("")}</nav>`;
+  }
+
+  function initAskHistory() {
+    const target = document.getElementById("askHistory");
+    if (!target || target.dataset.bound) return;
+    target.dataset.bound = "true";
+    target.addEventListener("click", (event) => {
+      const deleteButton = event.target.closest("[data-delete-ask]");
+      if (deleteButton) {
+        const items = readAskHistory().filter((item) => item.id !== deleteButton.dataset.deleteAsk);
+        localStorage.setItem(askHistoryKey, JSON.stringify(items));
+        renderAskHistory();
+        return;
+      }
+      const openButton = event.target.closest("[data-open-ask]");
+      if (openButton) {
+        const item = readAskHistory().find((entry) => entry.id === openButton.dataset.openAsk);
+        const row = openButton.closest(".ask-history-item");
+        const slot = row?.querySelector(".ask-history-answer-slot");
+        const wasOpen = openButton.getAttribute("aria-expanded") === "true";
+        target.querySelectorAll("[data-open-ask][aria-expanded='true']").forEach((button) => {
+          button.setAttribute("aria-expanded", "false");
+          const previous = button.closest(".ask-history-item")?.querySelector(".ask-history-answer-slot");
+          if (previous) { previous.hidden = true; previous.innerHTML = ""; }
+        });
+        if (item && slot && !wasOpen) {
+          openButton.setAttribute("aria-expanded", "true");
+          slot.hidden = false;
+          renderQuestionAnswer(slot, item.answer, "answer", true);
+        }
+        return;
+      }
+      if (event.target.closest("[data-clear-ask-history]") && window.confirm("确定清空最近问答吗？")) {
+        localStorage.removeItem(askHistoryKey);
+        renderAskHistory();
+      }
+    });
+    renderAskHistory();
   }
 
   async function initHeaderAccount() {
@@ -330,9 +530,12 @@
       register?.remove();
       const email = String(user.email || "会员");
       const status = user.member_status === "paid" ? "付费会员" : "会员";
+      const adminEntry = user.is_admin === true
+        ? '<a href="./admin.html" role="menuitem">网站管理后台</a>'
+        : "";
       const account = document.createElement("div");
       account.className = "account-menu";
-      account.innerHTML = `<button class="account-menu-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-label="打开账户菜单"><span class="account-avatar">${escapeHtml(email.slice(0, 1).toUpperCase())}</span><span class="account-copy"><strong>${escapeHtml(status)}</strong><small>${escapeHtml(email)}</small></span></button><div class="account-menu-popover" role="menu" hidden><a href="./member.html" role="menuitem">个人中心</a><button type="button" role="menuitem" data-account-logout>退出登录</button></div>`;
+      account.innerHTML = `<button class="account-menu-trigger" type="button" aria-expanded="false" aria-haspopup="menu" aria-label="打开账户菜单"><span class="account-avatar">${escapeHtml(email.slice(0, 1).toUpperCase())}</span><span class="account-copy"><strong>${escapeHtml(status)}</strong><small>${escapeHtml(email)}</small></span></button><div class="account-menu-popover" role="menu" hidden><a href="./member.html" role="menuitem">个人中心</a>${adminEntry}<button type="button" role="menuitem" data-account-logout>退出登录</button></div>`;
       const trigger = account.querySelector(".account-menu-trigger");
       const popover = account.querySelector(".account-menu-popover");
       const closeMenu = () => { popover.hidden = true; trigger.setAttribute("aria-expanded", "false"); };
@@ -366,14 +569,18 @@
     if (registerForm || loginForm) {
       authRequest("/me").then(() => { window.location.replace(next); }).catch(() => {});
     }
+    const referralInput = document.getElementById("registerReferral");
+    const referralFromLink = new URLSearchParams(window.location.search).get("ref") || "";
+    if (referralInput && referralFromLink) referralInput.value = referralFromLink.toUpperCase().replace(/[^A-Z0-9]/g, "");
     registerForm?.addEventListener("submit", async (event) => {
       event.preventDefault();
       const email = document.getElementById("registerEmail")?.value.trim() || "";
       const password = document.getElementById("registerPassword")?.value || "";
       const confirm = document.getElementById("registerConfirm")?.value || "";
+      const referralCode = referralInput?.value.trim() || "";
       if (password !== confirm) return setAuthMessage("registerMessage", "两次密码输入不一致", "error");
       try {
-        await authRequest("/register", { method: "POST", body: JSON.stringify({ email, password }) });
+        await authRequest("/register", { method: "POST", body: JSON.stringify({ email, password, referral_code: referralCode }) });
         window.location.href = next;
       } catch (error) { setAuthMessage("registerMessage", error.message, "error"); }
     });
@@ -460,6 +667,23 @@
     if (maText) maText.textContent = `MA5 ${ma["5"] ?? "--"} / MA10 ${ma["10"] ?? "--"} / MA20 ${ma["20"] ?? "--"}`;
     if (macdText) macdText.textContent = `MACD DIF ${technical.macd?.dif ?? "--"} DEA ${technical.macd?.dea ?? "--"}`;
     if (rsiText) rsiText.textContent = `RSI6 ${technical.rsi?.rsi6 ?? "--"} / RSI12 ${technical.rsi?.rsi12 ?? "--"}`;
+    const kdjText = document.getElementById("stockKdjText"); const bollText = document.getElementById("stockBollText");
+    if (kdjText) kdjText.textContent = `KDJ ${technical.kdj?.k ?? "--"}/${technical.kdj?.d ?? "--"}/${technical.kdj?.j ?? "--"}`;
+    if (bollText) bollText.textContent = `BOLL ${technical.boll?.lower ?? "--"} - ${technical.boll?.upper ?? "--"}；支撑 ${technical.support ?? "--"} / 压力 ${technical.resistance ?? "--"}`;
+    const interpretation = document.getElementById("stockTechnicalInterpretation");
+    if (interpretation) interpretation.textContent = buildTechnicalInterpretation(technical);
+  }
+
+  function buildTechnicalInterpretation(technical) {
+    if (!technical?.available) return "技术指标数据暂未接入。";
+    const ma = technical.ma || {}, macd = technical.macd || {}, kdj = technical.kdj || {}, rsi = technical.rsi || {}, boll = technical.boll || {};
+    const maText = Number(ma["5"]) > Number(ma["10"]) && Number(ma["10"]) > Number(ma["20"]) ? "MA5/10/20 多头排列" : Number(ma["5"]) < Number(ma["10"]) && Number(ma["10"]) < Number(ma["20"]) ? "MA5/10/20 空头排列" : "均线交错";
+    const macdText = Number(macd.dif) > Number(macd.dea) ? "MACD 偏金叉" : Number(macd.dif) < Number(macd.dea) ? "MACD 偏死叉" : "MACD 接近交叉";
+    const kdjText = Number(kdj.k) > Number(kdj.d) ? "KDJ 偏金叉" : Number(kdj.k) < Number(kdj.d) ? "KDJ 偏死叉" : "KDJ 接近交叉";
+    const rsiValue = Number(rsi.rsi6);
+    const rsiText = Number.isFinite(rsiValue) ? (rsiValue >= 80 ? "RSI 偏高" : rsiValue <= 20 ? "RSI 偏低" : `RSI6 ${rsiValue.toFixed(1)}`) : "RSI 未返回";
+    const bollText = boll.middle != null ? `BOLL 中轨 ${formatStockNumber(boll.middle)}` : "BOLL 未返回";
+    return `${maText}；${macdText}，${kdjText}；${rsiText}，${bollText}。支撑 ${technical.support ?? "--"}，压力 ${technical.resistance ?? "--"}；仅作技术观察。`;
   }
 
   function drawStockIntraday(chart) {
@@ -500,6 +724,8 @@
 
   function renderStockEvents(items) {
     const timeline = document.getElementById("stockEventTimeline"); if (!timeline) return;
+    const section = timeline.closest("section");
+    if (section) section.hidden = !(Array.isArray(items) && items.length);
     timeline.innerHTML = Array.isArray(items) && items.length ? items.map((item) => `<article class="stock-event ${escapeHtml(item.type || "watch")}"><time>${escapeHtml(item.date || "待定")}</time><div><h4>${escapeHtml(item.title || "观察事项")}</h4><p>${escapeHtml(item.summary || "")}</p>${item.source_url ? `<a href="${escapeHtml(item.source_url)}" target="_blank" rel="noreferrer">查看依据</a>` : ""}</div></article>`).join("") : '<p class="muted-text">暂无经过来源核验的公司事件。</p>';
   }
 
@@ -511,17 +737,21 @@
       const date = new Date(`${item.date || ""}T00:00:00`);
       return !Number.isNaN(date.getTime()) && date >= today && date <= end;
     }).slice(0, 8);
+    const section = target.closest("section");
+    if (section) section.hidden = !upcoming.length;
     target.innerHTML = upcoming.length ? upcoming.map((item) => `<article><time>${escapeHtml(item.date)}</time><span>${escapeHtml(item.type === "disclosure" ? "信息披露" : item.type === "positive" ? "正向催化" : item.type === "negative" ? "风险观察" : "待验证")}</span><strong>${escapeHtml(item.title || "观察事项")}</strong></article>`).join("") : '<p class="muted-text">暂无已核验的未来 30 天公司事件；待后续公告和授权事件数据接入。</p>';
   }
 
   function renderCatalysts(items) {
     const target = document.getElementById("stockCatalystTable"); if (!target) return;
+    const section = target.closest("section");
+    if (section) section.hidden = !(Array.isArray(items) && items.length);
     target.innerHTML = Array.isArray(items) && items.length ? items.map((item) => `<article class="catalyst-item ${escapeHtml(item.direction || "watch")}"><span>${escapeHtml(item.direction === "positive" ? "正向催化" : item.direction === "negative" ? "风险因素" : "待验证")}</span><h4>${escapeHtml(item.title || "研究线索")}</h4><p>${escapeHtml(item.date || "待定")}｜可信度 ${escapeHtml(item.confidence || "low")}</p>${item.source_url ? `<a href="${escapeHtml(item.source_url)}" target="_blank" rel="noreferrer">查看来源</a>` : ""}</article>`).join("") : '<p class="muted-text">暂无催化剂与风险事项。</p>';
   }
 
   function renderDataModules(modules) {
     const target = document.getElementById("dataModuleStatus"); if (!target) return;
-    const labels = { market: "行情", technical: "技术", fundamentals: "基本面", capital_flow: "资金", institutional: "机构评级", events: "事件" };
+    const labels = { market: "行情", technical: "技术", fundamentals: "财务估值", capital_flow: "资金筹码", institutional: "机构预期", events: "事件研究" };
     target.innerHTML = Object.entries(labels).map(([key, label]) => `<span class="${modules?.[key] === "available" ? "available" : "unavailable"}">${label} ${modules?.[key] === "available" ? "已接入" : modules?.[key] === "agent" ? "AI整理" : "待接入"}</span>`).join("");
   }
 
@@ -530,7 +760,7 @@
     return formatter(value);
   }
 
-  function renderStockResearchDetails(report) {
+  function renderStockResearchDetailsLegacy(report) {
     const section = document.getElementById("stockResearchDetails");
     const grid = document.getElementById("stockResearchDetailGrid");
     const asOf = document.getElementById("stockResearchDataAsOf");
@@ -538,11 +768,17 @@
     if (!section || !grid || !asOf || !risks) return;
 
     const fundamentals = report.fundamentals || {};
+    const valuation = fundamentals.valuation || {};
+    const company = report.company_profile || {};
     const capitalFlow = report.capital_flow || {};
     const institutional = report.institutional_view || {};
     const riskFactors = Array.isArray(report.risk_factors) ? report.risk_factors.filter(Boolean) : [];
     const cards = [];
     const dataTimes = [];
+    if (company.available) {
+      dataTimes.push(company.data_as_of);
+      cards.push({ title: "公司基本面", source: company.provider, rows: [["行业", company.industry], ["市场/交易所", [company.market, company.exchange].filter(Boolean).join(" / ")], ["董事长", company.chairman], ["主营", company.major_business]] });
+    }
 
     if (fundamentals.available) {
       dataTimes.push(fundamentals.data_as_of);
@@ -553,6 +789,16 @@
         ["经营现金流同比", researchValue(fundamentals.operating_cashflow_yoy, (value) => formatStockNumber(value, "%"))],
         ["市盈率 TTM", researchValue(fundamentals.pe_ttm)],
         ["市净率", researchValue(fundamentals.pb)]
+      ] });
+    }
+    if (valuation.available) {
+      dataTimes.push(valuation.data_as_of);
+      cards.push({ title: "估值快照", source: valuation.provider, rows: [
+        ["市盈率 TTM", researchValue(valuation.pe_ttm)],
+        ["市净率", researchValue(valuation.pb)],
+        ["市销率 TTM", researchValue(valuation.ps_ttm)],
+        ["股息率", researchValue(valuation.dividend_yield, (value) => formatStockNumber(value, "%"))],
+        ["总市值", researchValue(valuation.total_mv, formatStockAmount)]
       ] });
     }
     if (capitalFlow.available) {
@@ -583,12 +829,238 @@
     risks.innerHTML = riskFactors.length ? `<h4>风险要点</h4><ul>${riskFactors.map((item) => `<li>${escapeHtml(typeof item === "string" ? item : item.title || item.summary || "风险待核验")}</li>`).join("")}</ul>` : "";
   }
 
+  function renderStockResearchDetails(report) {
+    const section = document.getElementById("stockResearchDetails");
+    const grid = document.getElementById("stockResearchDetailGrid");
+    const asOf = document.getElementById("stockResearchDataAsOf");
+    const risks = document.getElementById("stockRiskFactors");
+    if (!section || !grid || !asOf || !risks) return;
+    const missing = new Set(report.missing_modules || report.scores?.missing_modules || []);
+    const dataTimes = [];
+    const cards = [];
+    const value = (item, formatter = formatStockNumber) => item === null || item === undefined || item === "" ? "--" : formatter(item);
+    const pct = (item) => value(item, (number) => formatStockNumber(number, "%"));
+    const add = (title, module, source, rows, note = "") => {
+      if (module && missing.has(module)) return;
+      if (source?.data_as_of) dataTimes.push(source.data_as_of);
+      cards.push({ title, source: source?.provider, rows, note });
+    };
+    const market = report.market_snapshot || {};
+    if (market.available) add("行情快照", "market", market, [
+      ["昨收", value(market.prev_close || market.last_close)], ["开 / 高 / 低", [market.open, market.high, market.low].map(value).join(" / ")],
+      ["成交量", value(market.volume_shares, formatStockAmount)], ["成交额", value(market.turnover_amount || market.turnover_amount_yuan, formatStockAmount)],
+      ["换手 / 振幅", `${pct(market.turnover_rate || market.turnover_rate_pct)} / ${pct(market.amplitude_percent || market.amplitude_pct)}`],
+      ["总市值", value(market.market_cap || market.total_mktcap_yuan, formatStockAmount)]
+    ]);
+    const company = report.company_profile || {};
+    if (company.available) add("公司概况", "company", company, [["行业", value(company.industry, String)], ["市场 / 交易所", [company.market, company.exchange].filter(Boolean).join(" / ") || "--"], ["主营", value(company.major_business, String)]]);
+    const fundamentals = report.fundamentals || {};
+    const profitability = fundamentals.profitability || fundamentals.profitability_ttm || {};
+    const growth = fundamentals.growth || fundamentals.growth_ttm || {};
+    if (fundamentals.available) add("财务指标", "fundamentals", fundamentals, [
+      ["营收 / 利润同比", `${pct(fundamentals.revenue_yoy)} / ${pct(fundamentals.profit_yoy)}`],
+      ["毛利 / 营业 / 净利率", `${pct(fundamentals.gross_margin ?? profitability.gross_margin_pct)} / ${pct(fundamentals.operating_margin ?? profitability.operating_margin_pct)} / ${pct(fundamentals.net_margin ?? profitability.net_margin_pct)}`],
+      ["ROE / ROA / ROIC", `${pct(fundamentals.roe ?? profitability.roe_pct)} / ${pct(fundamentals.roa ?? profitability.roa_pct)} / ${pct(fundamentals.roic ?? profitability.roic_pct)}`],
+      ["EPS 三年增长", pct(fundamentals.eps_growth ?? growth.eps_growth_3y_pct)], ["权益比率", pct(fundamentals.equity_ratio || fundamentals.strength?.equity_ratio_pct)]
+    ]);
+    const valuation = fundamentals.valuation || {};
+    if (valuation.available) add("估值快照", "fundamentals", valuation, [["PE(TTM) / PB", `${value(valuation.pe_ttm)} / ${value(valuation.pb)}`], ["PS / PEG", `${value(valuation.ps_ttm)} / ${value(valuation.peg)}`], ["EV/EBITDA", value(valuation.ev_ebitda)], ["股息率", pct(valuation.dividend_yield)]], valuation.note || "");
+    const technical = report.technical || {};
+    if (technical.available) {
+      const ma = technical.ma || {}, macd = technical.macd || {}, rsi = technical.rsi || {}, kdj = technical.kdj || {}, boll = technical.boll || {};
+      add("技术与量价", "technical", technical, [["MA5 / 10 / 20", `${value(ma["5"])} / ${value(ma["10"])} / ${value(ma["20"])}`], ["MACD DIF / DEA / 柱", `${value(macd.dif)} / ${value(macd.dea)} / ${value(macd.histogram ?? macd.hist)}`], ["RSI6 / 12", `${value(rsi.rsi6)} / ${value(rsi.rsi12)}`], ["KDJ", `${value(kdj.k)} / ${value(kdj.d)} / ${value(kdj.j)}`], ["BOLL 上 / 中 / 下", `${value(boll.upper)} / ${value(boll.mid ?? boll.middle)} / ${value(boll.lower)}`], ["5 日量比", value(technical.volume_ratio_5 ?? technical.volume_ratio)], ["支撑 / 压力", `${value(technical.support)} / ${value(technical.resistance)}`]], buildTechnicalInterpretation(technical));
+    }
+    const capital = report.capital_flow || {};
+    if (capital.available) {
+      const trade = Array.isArray(capital.block_trades) ? capital.block_trades[0] || {} : {};
+      const holder = capital.shareholder_change || {};
+      add("资金与筹码", "capital_flow", capital, [["主力净流入", value(capital.main_net_inflow, formatStockAmount)], ["最近大宗交易", trade.date ? `${trade.date} / ${value(trade.amount_yuan, formatStockAmount)}` : "--"], ["大宗折价", pct(trade.discount_pct)], ["股东变动", holder.action || holder.note || "--"]], capital.note || "");
+    }
+    const institutional = report.institutional_view || {};
+    if (institutional.available) {
+      const ratings = institutional.rating_summary || {};
+      const latest = Array.isArray(institutional.latest_reports) ? institutional.latest_reports[0] || {} : {};
+      add("机构预期", "institutional", institutional, [["覆盖机构", value(institutional.coverage_count ?? ratings.count, (item) => `${item} 家`)], ["买入/强推 / 增持 / 持有", `${value(institutional.buy_count ?? ratings["买入/强推"])} / ${value(institutional.overweight_count ?? ratings["增持"])} / ${value(institutional.neutral_count ?? ratings["持有"])}`], ["目标价区间", institutional.target_price_low != null ? `${value(institutional.target_price_low)} - ${value(institutional.target_price_high)}` : "--"], ["最新研报", latest.institution ? `${latest.institution} · ${latest.rating || "未标注"}` : "--"]], institutional.consensus_note || "目标价来自机构观点，不是网站预测。");
+    }
+    const warnings = Array.isArray(report.quality_warnings) ? report.quality_warnings.filter(Boolean) : [];
+    const factors = [...(Array.isArray(report.risk_factors) ? report.risk_factors : []), ...warnings].filter(Boolean);
+    section.hidden = !cards.length && !factors.length;
+    if (section.hidden) return;
+    asOf.textContent = dataTimes.length ? `数据时点：${[...new Set(dataTimes)].join(" / ")}` : "";
+    grid.innerHTML = cards.map((card) => `<article class="stock-research-detail-card"><header><h4>${escapeHtml(card.title)}</h4>${card.source ? `<span>${escapeHtml(card.source)}</span>` : ""}</header><dl>${card.rows.map(([label, item]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(item))}</dd></div>`).join("")}</dl>${card.note ? `<p class="stock-detail-note">${escapeHtml(card.note)}</p>` : ""}</article>`).join("");
+    risks.hidden = !factors.length;
+    risks.innerHTML = factors.length ? `<h4>风险与数据提示</h4><ul>${factors.map((item) => `<li>${escapeHtml(typeof item === "string" ? item : item.title || item.summary || "待核验")}</li>`).join("")}</ul>` : "";
+  }
+
   function renderStockSources(sources) {
     const section = document.getElementById("stockSourcesSection"); const target = document.getElementById("stockSources");
     if (!section || !target) return;
     const items = Array.isArray(sources) ? sources.filter((item) => item && item.url) : [];
     section.hidden = !items.length;
-    target.innerHTML = items.map((item) => `<a class="source-card stock-source-card" href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer"><span>${escapeHtml(item.source_name || "公开来源")}</span><h3>${escapeHtml(item.title || "来源页面")}</h3><p>${escapeHtml(item.published_at || "数据时点未提供")}</p></a>`).join("");
+    target.innerHTML = items.map((item) => `<a class="stock-source-row" href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer"><span>${escapeHtml(item.source_name || "公开来源")}</span><strong>${escapeHtml(item.title || "来源页面")}</strong><time>${escapeHtml(item.published_at || "日期未提供")}</time></a>`).join("");
+  }
+
+  function providerFactRows(report) {
+    const mcp = report.data_provenance?.mcp || report.mcp_research || {};
+    const raw = mcp.raw_fields || {};
+    const labels = { industry: "所属行业", major_business: "主营业务", controller: "控股股东", shareholders: "股东信息", rating_summary: "评级分布", latest_reports: "近期研报", block_trades: "大宗交易", shareholder_change: "股东变动", margin: "两融信息", proxies_from_news: "间接资金证据", announcements: "公司公告", news: "新闻事件", business_highlights: "业务亮点" };
+    const compact = (value) => {
+      if (value === null || value === undefined || value === "") return "";
+      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value).slice(0, 180);
+      if (Array.isArray(value)) return value.slice(0, 3).map((item) => typeof item === "object" ? (item.title || item.name || item.summary || JSON.stringify(item)) : item).join("；").slice(0, 260);
+      if (typeof value === "object") return Object.entries(value).slice(0, 5).map(([key, item]) => `${labels[key] || key}：${compact(item)}`).join("；").slice(0, 300);
+      return "";
+    };
+    const rows = [];
+    const add = (label, value) => { const text = compact(value); if (text) rows.push([label, text]); };
+    const market = report.market_snapshot || {};
+    add("开盘 / 最高 / 最低", [market.open, market.high, market.low].filter((item) => item !== null && item !== undefined).join(" / "));
+    add("换手率 / 市值", [market.turnover_rate, market.market_cap].filter((item) => item !== null && item !== undefined).join(" / "));
+    const company = report.company_profile || {};
+    add("所属行业", company.industry);
+    add("主营与亮点", company.major_business || company.business_highlights);
+    const fundamentals = report.fundamentals || {};
+    const profitability = fundamentals.profitability || fundamentals.profitability_ttm || {};
+    add("营收 / 利润同比", [fundamentals.revenue_yoy, fundamentals.profit_yoy].filter((item) => item !== null && item !== undefined).join(" / "));
+    add("毛利率 / ROE", [fundamentals.gross_margin ?? profitability.gross_margin_pct, fundamentals.roe ?? profitability.roe_pct].filter((item) => item !== null && item !== undefined).join(" / "));
+    const valuation = fundamentals.valuation || report.valuation || {};
+    add("PE / PB / PS", [valuation.pe_ttm ?? valuation.pe, valuation.pb, valuation.ps_ttm ?? valuation.ps].filter((item) => item !== null && item !== undefined).join(" / "));
+    const capital = report.capital_flow || {};
+    add("主力净流入", capital.main_net_inflow);
+    add("资金与筹码说明", capital.note);
+    const institutional = report.institutional_view || {};
+    add("机构覆盖 / 目标价区间", [institutional.coverage_count, institutional.target_price_low != null ? `${institutional.target_price_low}-${institutional.target_price_high}` : ""].filter(Boolean).join(" / "));
+    return [...rows, ...Object.entries(raw).map(([key, value]) => [labels[key] || key, compact(value)]).filter(([, value]) => value)];
+  }
+
+  function renderResearchSections(report) {
+    const target = document.getElementById("stockReportSections");
+    if (!target) return;
+    const blocks = Array.isArray(report.blocks) && report.blocks.length
+      ? report.blocks
+      : (Array.isArray(report.report_blocks) && report.report_blocks.length ? report.report_blocks : (report.sections || []).map((item) => ({ ...item, type: "narrative", content: item.body })));
+    const sourceNames = new Set((report.sources || []).map((item) => item.title).filter(Boolean));
+    const scalar = (value) => value === null || value === undefined || value === "" ? "--" : String(value);
+    const markdownHtml = (value) => escapeHtml(String(value || ""))
+      .replace(/^####\s+(.+)$/gm, '<h6>$1</h6>')
+      .replace(/^###\s+(.+)$/gm, '<h5>$1</h5>')
+      .replace(/^##\s+(.+)$/gm, '<h4>$1</h4>')
+      .replace(/^#\s+(.+)$/gm, '<h3>$1</h3>')
+      .replace(/^>\s?(.+)$/gm, '<blockquote>$1</blockquote>')
+      .replace(/^(?:[-*]|\d+\.)\s+(.+)$/gm, '<li>$1</li>')
+      .replace(/(<li>.*?<\/li>(?:\n|$))+/gs, '<ul>$&</ul>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\n{2,}/g, '</p><p>')
+      .replace(/\n/g, '<br>');
+    const objectRowsHtml = (value) => `<dl class="research-metrics">${Object.entries(value).slice(0, 32).map(([label, item]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(typeof item === "object" ? JSON.stringify(item) : scalar(item))}</dd></div>`).join("")}</dl>`;
+    const contentHtml = (block) => {
+      const content = block.content ?? block.body ?? "";
+      if (block.type === "metrics" && content && typeof content === "object" && !Array.isArray(content)) {
+        return `<dl class="research-metrics">${Object.entries(content).slice(0, 16).map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(scalar(value))}</dd></div>`).join("")}</dl>`;
+      }
+      if ((block.type === "table" || block.type === "comparison") && Array.isArray(content)) {
+        return `<div class="research-list">${content.slice(0, 30).map((item) => typeof item === "object" ? `<div>${Object.entries(item).slice(0, 12).map(([key, value]) => `<span>${escapeHtml(key)}：${escapeHtml(scalar(value))}</span>`).join("")}</div>` : `<div>${escapeHtml(scalar(item))}</div>`).join("")}</div>`;
+      }
+      if (block.type === "timeline" && Array.isArray(content)) {
+        const noisyEvidence = /hermes|untrusted_tool|sentimentscore|sentimentanalysis|\\\\"|其他用户也在关注|现在的股价是多少|股票论坛|股吧|相关搜索|资产负债表与现金流量/i;
+        const evidenceItems = content.filter((item) => typeof item !== "object" || item === null || (!noisyEvidence.test(`${item.title || ""} ${item.summary || ""}`) && String(item.title || "").trim().length >= 6));
+        return `<div class="research-timeline">${evidenceItems.slice(0, 30).map((item) => {
+          if (!item || typeof item !== "object") return `<div class="research-timeline-item"><p>${escapeHtml(scalar(item))}</p></div>`;
+          const level = String(item.evidence_level || item.confidence || "").toLowerCase();
+          const direct = level === "direct" || Boolean(item.source_url);
+          const badge = direct ? "直接来源" : "搜索线索，待核验";
+          const url = item.url || item.source_url || "";
+          const date = item.date || item.published_at || "时间待确认";
+          const source = item.source_name || item.provider || "";
+          const query = item.query ? `检索：${item.query}` : "";
+          const linkedTitle = direct && /^https?:\/\//i.test(String(url)) ? `<a class="research-news-link" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(item.title || "新闻线索")}</a>` : escapeHtml(item.title || "研究线索");
+          return `<article class="research-timeline-item ${direct ? "direct" : "indirect"}"><div class="research-timeline-meta"><time>${escapeHtml(date)}</time><span class="research-evidence-badge">${escapeHtml(badge)}</span>${source ? `<span>${escapeHtml(source)}</span>` : ""}</div><h4>${linkedTitle}</h4>${!direct && item.summary ? `<p>${escapeHtml(item.summary)}</p>` : ""}<footer>${query ? `<span>${escapeHtml(query)}</span>` : ""}${direct && /^https?:\/\//i.test(String(url)) ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">打开新闻</a>` : ""}</footer></article>`;
+        }).join("")}</div>`;
+      }
+      if (["timeline", "risk", "watchlist"].includes(block.type) && Array.isArray(content)) {
+        return `<ul class="research-bullets">${content.slice(0, 12).map((item) => `<li>${escapeHtml(typeof item === "object" ? (item.title || item.summary || JSON.stringify(item)) : scalar(item))}</li>`).join("")}</ul>`;
+      }
+      if (content && typeof content === "object") return objectRowsHtml(content);
+      const body = typeof content === "string" ? content : (block.body || JSON.stringify(content));
+      return `<div class="research-markdown"><p>${markdownHtml(body)}</p></div>`;
+    };
+    const itemGroupsHtml = (block) => {
+      const groups = [["fact_items", "已核验事实", "fact"], ["analysis_items", "AI 判断", "analysis"], ["pending_items", "待验证事项", "pending"]];
+      return groups.map(([key, label, kind]) => Array.isArray(block[key]) && block[key].length
+        ? `<section class="research-item-group ${kind}"><strong>${label}</strong><ul>${block[key].slice(0, 8).map((item) => `<li>${escapeHtml(typeof item === "object" ? (item.title || item.summary || JSON.stringify(item)) : item)}</li>`).join("")}</ul></section>`
+        : "").join("");
+    };
+    const visibleBlocks = blocks.filter((block) => {
+      if (!block || !(block.content || block.body)) return false;
+      const body = String(block.body || block.content || "");
+      if (/搜索研究线索|<hermes_tool_evidence>|<untrusted_tool_result|sentimentscore|sentimentanalysis/i.test(`${block.title || ""} ${body}`)) return false;
+      const fallbackPlaceholder = /(?:\u7b49\u5f85\u667a\u80fd\u4f53 MCP|\u516c\u53f8\u6982\u51b5\u5c06\u7531\u667a\u80fd\u4f53 MCP|\u5f53\u524d\u6ca1\u6709\u53ef\u76f4\u63a5\u5c55\u793a\u7684\u4e8b\u4ef6\u65f6\u95f4\u7ebf|\u673a\u6784\u8bc4\u7ea7\u3001\u4e00\u81f4\u9884\u671f\u548c\u76ee\u6807\u4ef7\u9700\u8981\u6388\u6743\u6570\u636e\u6e90|\u6682\u672a\u8fd4\u56de\u53ef\u6838\u9a8c\u5b57\u6bb5)/.test(body);
+      // Review status concerns publication evidence, not readability.
+      if (false && report.report_mode === "verified_data_fallback" && fallbackPlaceholder) return false;
+      return true;
+      // Internal collection placeholders are not research content. Keep the
+      // user-facing fallback focused on actual facts and useful limitations.
+      return !(report.report_mode === "verified_data_fallback" && /等待智能体 MCP|机构评级、一致预期和目标价需要授权数据源|当前没有可直接展示的事件时间线/.test(body));
+    });
+    const sectionsHtml = visibleBlocks.map((block) => {
+      const refs = Array.isArray(block.evidence_refs) ? block.evidence_refs.filter((item) => sourceNames.has(item)) : [];
+      const confidence = { verified: "已核验数据", supported: "有来源研究", unverified: "待核验线索" }[block.confidence] || "研究内容";
+      return `<article class="report-card research-block research-block-${escapeHtml(block.type || "narrative")}"><header><h3>${escapeHtml(block.title || "研究要点")}</h3><span>${escapeHtml(confidence)}</span></header>${contentHtml(block)}${itemGroupsHtml(block)}${refs.length ? `<footer><a href="#stockSourcesSection">依据：${escapeHtml(refs.join(" / "))}</a></footer>` : ""}</article>`;
+    }).join("");
+    target.innerHTML = sectionsHtml || '<p class="muted-text">当前证据不足，暂无通过质量校验的研究区块。</p>';
+  }
+
+  function renderStockCoreSummary(report) {
+    const core = report.core_summary || {};
+    const overall = document.getElementById("stockOverallView");
+    const risk = document.getElementById("stockRiskLevel");
+    if (overall) { overall.textContent = core.overall_view || "证据不足"; overall.dataset.view = core.overall_view || "证据不足"; }
+    if (risk) risk.textContent = `风险 ${core.risk_level || "证据不足"}`;
+    const dimensions = document.getElementById("stockCoreDimensions");
+    const items = [["消息面", core.news_view], ["技术面", core.technical_view], ["基本面", core.fundamental_view]].filter(([, value]) => String(value || "").trim());
+    if (dimensions) {
+      dimensions.hidden = !items.length;
+      dimensions.innerHTML = items.map(([label, value]) => `<article><span>${label}</span><p>${escapeHtml(value)}</p></article>`).join("");
+    }
+    const guidance = document.getElementById("stockCoreGuidance");
+    const guidanceItems = Array.isArray(core.conditional_guidance) ? core.conditional_guidance.filter(Boolean) : [];
+    if (guidance) {
+      guidance.hidden = !guidanceItems.length;
+      guidance.innerHTML = guidanceItems.length ? `<strong>条件观察</strong><ul>${guidanceItems.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>` : "";
+    }
+  }
+
+  function buildStockCoreSummary(report) {
+    const stock = report?.stock || {};
+    const name = stock.stock_name || stock.stock_code || "该股票";
+    const market = report?.market_snapshot || {};
+    const technical = report?.technical || {};
+    const fundamentals = report?.fundamentals || {};
+    const valuation = fundamentals.valuation || report?.valuation || {};
+    const facts = [];
+    const value = (item, suffix = "") => item === null || item === undefined || item === "" ? "未返回" : `${item}${suffix}`;
+    const price = market.last_price ?? market.current_price ?? market.last_close ?? market.last ?? market.price;
+    const change = market.change_percent ?? market.change_pct;
+    if (price !== null && price !== undefined && price !== "") facts.push(`现价 ${value(price)}，涨跌幅 ${value(change, "%")}，成交额 ${value(market.turnover_amount ?? market.turnover_amount_yuan ?? market.amount_yuan)}`);
+    const technicalFacts = [];
+    for (const [key, label] of [["ma5", "MA5"], ["ma10", "MA10"], ["ma20", "MA20"], ["macd", "MACD"], ["rsi", "RSI"], ["kdj", "KDJ"], ["boll", "BOLL"]]) {
+      const item = technical[key];
+      if (item !== null && item !== undefined && item !== "" && !(Array.isArray(item) && !item.length)) technicalFacts.push(`${label} ${typeof item === "object" ? (item.signal || item.status || item.value || JSON.stringify(item)) : item}`);
+    }
+    if (technicalFacts.length) facts.push(`技术观察：${technicalFacts.slice(0, 5).join("、")}${technical.support != null || technical.resistance != null ? `；支撑 ${value(technical.support)}，压力 ${value(technical.resistance)}` : ""}`);
+    const financeFacts = [];
+    for (const [key, label, suffix] of [["revenue_yoy", "营收同比", "%"], ["profit_yoy", "利润同比", "%"], ["gross_margin", "毛利率", "%"], ["roe", "ROE", "%"], ["net_margin", "净利率", "%"], ["pe_ttm", "PE(TTM)", ""], ["pb", "PB", ""]]) {
+      const item = fundamentals[key] ?? valuation[key];
+      if (item !== null && item !== undefined && item !== "") financeFacts.push(`${label} ${value(item, suffix)}`);
+    }
+    if (financeFacts.length) facts.push(`财务与估值：${financeFacts.slice(0, 5).join("、")}`);
+    const events = (report.event_timeline || []).filter((item) => item && (item.title || item.summary)).slice(0, 2).map((item) => `${item.title || "事件"}${item.summary ? `：${item.summary}` : ""}`);
+    if (events.length) facts.push(`近期事件：${events.join("；")}`);
+    const blocks = (report.blocks || report.report_blocks || report.sections || []).filter((item) => item && (item.body || item.content)).map((item) => String(item.body || item.content)).filter((text) => !/(等待智能体|数据暂未接入|报告已生成|事实数据报告)/.test(text) && text.length > 20).slice(0, 2);
+    if (blocks.length) facts.push(`研究判断：${blocks.join(" ").slice(0, 520)}`);
+    if (!facts.length) return `目前已保存 ${name} 的报告数据，但可用于核心摘要的有效指标暂未返回，请查看下方研究数据与来源。`;
+    return `${name} 核心观察：${facts.join("。" )}。以上为基于当前已返回数据的研究摘要，缺失字段不作推断。`;
   }
 
   function renderStockReport(report) {
@@ -598,41 +1070,259 @@
     if (meta) meta.textContent = `生成于 ${report.generated_at || "--"}，基于公开信息与可核验来源整理。`;
     const summary = document.getElementById("summaryText");
     if (summary) summary.textContent = report.summary || "暂无摘要。";
+    const rawSummary = String(report.summary || "").trim();
+    const statusOnlySummary = !rawSummary || rawSummary.length < 60 || /(?:已生成|已整理).*(?:事实数据报告|行情、技术|研究数据摘要).*(?:待验证|待补充|缺失模块|智能体文字)/.test(rawSummary);
+    if (summary) summary.textContent = report.core_summary?.conclusion || (statusOnlySummary ? buildStockCoreSummary(report) : rawSummary);
+    renderStockCoreSummary(report);
     const status = document.getElementById("statusBadge");
     if (status) status.textContent = "已生成";
+    if (status && report.report_mode === "verified_data_fallback") status.textContent = (report.blocks || report.sections || []).length >= 3 ? "研究内容已生成" : "事实数据报告";
+    if (status && report.report_mode === "partial") status.textContent = "部分研究已恢复";
     const snapshot = report.market_snapshot || {};
-    const lastPrice = document.getElementById("lastPrice"); const changePct = document.getElementById("changePct"); const turnover = document.getElementById("turnoverAmount"); const coverage = document.getElementById("coveragePercent");
-    if (lastPrice) lastPrice.textContent = snapshot.available ? formatStockNumber(snapshot.last_price) : "--";
-    if (changePct) { changePct.textContent = snapshot.available ? formatStockNumber(snapshot.change_percent, "%") : "--"; changePct.classList.toggle("down", Number(snapshot.change_percent) < 0); changePct.classList.toggle("up", Number(snapshot.change_percent) > 0); }
-    if (turnover) turnover.textContent = snapshot.available ? formatStockAmount(snapshot.turnover_amount) : "--";
-    if (coverage) coverage.textContent = `${report.scores?.coverage_percent ?? 0}%`;
+    const lastPrice = document.getElementById("lastPrice"); const changePct = document.getElementById("changePct"); const turnover = document.getElementById("turnoverAmount"); const peTtm = document.getElementById("peTtm");
+    const snapshotPrice = snapshot.last_price ?? snapshot.current_price ?? snapshot.last_close ?? snapshot.last ?? snapshot.price;
+    const snapshotChange = snapshot.change_percent ?? snapshot.change_pct;
+    const snapshotTurnover = snapshot.turnover_amount ?? snapshot.turnover_amount_yuan ?? snapshot.amount_yuan ?? (snapshot.turnover_amount_yi != null ? Number(snapshot.turnover_amount_yi) * 100000000 : null);
+    const hasSnapshotValue = (value) => value !== null && value !== undefined && value !== "";
+    if (lastPrice) lastPrice.textContent = hasSnapshotValue(snapshotPrice) ? formatStockNumber(snapshotPrice) : "--";
+    if (changePct) { changePct.textContent = hasSnapshotValue(snapshotChange) ? formatStockNumber(snapshotChange, "%") : "--"; changePct.classList.toggle("down", Number(snapshotChange) < 0); changePct.classList.toggle("up", Number(snapshotChange) > 0); }
+    if (turnover) turnover.textContent = hasSnapshotValue(snapshotTurnover) ? formatStockAmount(snapshotTurnover) : "--";
+    const valuation = report.fundamentals?.valuation || report.valuation || {};
+    const peValue = valuation.pe_ttm ?? valuation.pe ?? valuation.pe_forward;
+    if (peTtm) peTtm.textContent = hasSnapshotValue(peValue) ? formatStockNumber(peValue) : "--";
     activeStockCode = String(stock.stock_code || ""); activeStockTechnical = report.technical || null; activeStockChartPeriod = "day";
     document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.classList.toggle("active", button.dataset.stockChartPeriod === "day"));
-    drawStockChart(report.technical); renderResearchScores(report.scores); renderDataModules(report.data_modules); renderStockResearchDetails(report); renderStockEvents(report.event_timeline); renderStockObservationCalendar(report.event_timeline); renderCatalysts(report.catalysts);
-    const cards = document.getElementById("stockReportSections");
-    if (cards) cards.innerHTML = (report.sections || []).map((section) => `<article class="report-card"><h3>${escapeHtml(section.title)}</h3><p>${escapeHtml(section.body)}</p></article>`).join("");
+    drawStockChart(report.technical); renderStockResearchDetails(report); renderStockEvents(report.event_timeline); renderStockObservationCalendar(report.event_timeline); renderCatalysts(report.catalysts);
+    renderResearchSections(report);
     const dataNote = document.getElementById("stockReportDataNote");
     if (dataNote) dataNote.textContent = report.generated_at ? `生成于 ${report.generated_at}` : "";
+    if (dataNote && report.report_mode === "verified_data_fallback") dataNote.textContent = (report.blocks || report.sections || []).length >= 3 ? "已展示已返回的研究内容；部分来源仍需核验" : "事实数据报告，AI 文字解读待补充";
+    if (dataNote && report.review_status === "needs_review") dataNote.textContent = "报告可阅读，自动发布前需补充核验";
+    if (dataNote && report.source_coverage === "limited" && report.review_status !== "needs_review") dataNote.textContent = "来源覆盖有限，部分研究结论仍需结合后续公告核验";
     const compliance = document.getElementById("stockReportCompliance");
     if (compliance) compliance.textContent = report.compliance_note || "本报告基于公开信息和第三方数据自动整理，仅供研究参考，不构成投资建议。";
     const personalized = document.getElementById("personalizedText");
     if (personalized) personalized.textContent = report.personalized_analysis || "请结合自身风险承受能力独立判断。";
+    renderPersonalization(report);
+    renderMasterReviews(report);
     const sourceCount = document.getElementById("sourceCount");
     if (sourceCount) sourceCount.textContent = String((report.sources || []).length);
     renderStockSources(report.sources);
+  }
+
+  function masterContentText(value) {
+    if (typeof value === "string") {
+      const text = value.trim();
+      if (/^[{[]/.test(text)) {
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed && typeof parsed === "object") {
+            const nested = parsed.content ?? parsed.body ?? parsed.answer ?? parsed.analysis ?? parsed.markdown ?? parsed.text ?? parsed.sections ?? parsed.blocks;
+            if (nested !== undefined) return masterContentText(nested);
+          }
+        } catch (_) { /* Display non-JSON text as returned. */ }
+      }
+      return value;
+    }
+    if (Array.isArray(value)) return value.map((item) => typeof item === "string" ? item : (item?.body || item?.content || JSON.stringify(item))).join("\n");
+    if (value && typeof value === "object") return Object.entries(value).map(([key, item]) => `${key}\n${masterContentText(item)}`).join("\n\n");
+    return "";
+  }
+
+  function masterReviewBodyHtml(review) {
+    const payload = review?.payload || {};
+    const rawPayload = review?.raw_payload || {};
+    const content = masterContentText(payload.content) || masterContentText(rawPayload.content) || masterContentText(rawPayload.result?.content) || masterContentText(rawPayload.output?.content) || masterContentText(rawPayload.data?.content);
+    const blocks = Array.isArray(payload.normalized_blocks) ? payload.normalized_blocks : [];
+    const title = payload.title || rawPayload.title || rawPayload.result?.title || `${review?.master_name || "大师"}投资框架点评`;
+    const body = blocks.length
+      ? blocks.map((block) => `<section><h5>${escapeHtml(block.title || "研究点评")}</h5><p>${escapeHtml(block.body || "")}</p></section>`).join("")
+      : content ? `<div class="master-review-raw">${escapeHtml(content).replace(/\n/g, "<br>")}</div>`
+        : `<p class="muted-text">智能体已返回任务状态，但暂未形成可展示正文，请稍后重试。</p>`;
+    return `<h4>${escapeHtml(title)}</h4><div class="master-review-body">${body}</div><p class="muted-text master-review-disclaimer">本内容由 AI 基于公开数据生成，不代表相关人物本人观点或投资建议。</p>`;
+  }
+
+  function renderMasterReviewOutput(review) {
+    const target = document.getElementById("masterReviewOutput");
+    if (!target) return;
+    target.hidden = false;
+    target.dataset.masterReviewId = String(review?.review_id || "");
+    if (["queued", "running"].includes(review?.status)) {
+      target.innerHTML = taskProgressHtml(review.progress, "大师点评正在后台生成，完成后会自动展示。");
+      return;
+    }
+    if (["queued", "running"].includes(review?.status)) { target.innerHTML = '<p class="muted-text">大师点评生成中，请稍后。</p>'; return; }
+    if (review?.status === "failed") { target.innerHTML = `<p class="muted-text">点评暂不可用：${escapeHtml(review.error || "智能体未返回有效内容")}</p>`; return; }
+    target.innerHTML = masterReviewBodyHtml(review);
+  }
+
+  async function renderMasterReviews(report) {
+    const choices = document.getElementById("masterReviewChoices");
+    if (!choices || !report?.report_id) return;
+    try {
+      const [masterData, reviewData] = await Promise.all([fetchJson(`${STOCK_ANALYSIS_API_BASE}/masters`), fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(report.report_id)}/master-reviews`)]);
+      const reviews = reviewData.reviews || [];
+      const quota = masterData.quota || {};
+      const quotaNode = document.getElementById("masterReviewQuota");
+      if (quotaNode) quotaNode.textContent = quota.unlimited ? "无限" : quota.is_paid_user ? `今日剩余 ${quota.master_review?.remaining_today ?? 0} 次` : "付费会员专属";
+      choices.innerHTML = (masterData.masters || []).map((master) => {
+        const existing = reviews.find((item) => item.master_id === master.master_id);
+        const isPending = existing && ["queued", "running"].includes(existing.status);
+        const canUse = quota.is_paid_user || quota.unlimited;
+        const buttonDisabled = !canUse || isPending;
+        const progress = isPending ? taskProgressHtml(existing.progress, "大师点评正在后台生成，完成后会自动展示。") : "";
+        const buttonLabel = isPending ? "点评生成中" : existing ? "重新生成" : canUse ? "生成点评" : "开通会员";
+        return `<article class="master-review-choice"><div class="master-review-head"><button type="button" class="master-review-title" data-master-title="${escapeHtml(master.master_id)}"><strong>${escapeHtml(master.display_name)}投资框架</strong><p>${escapeHtml(master.description || "")}</p></button><button type="button" class="master-review-action" data-master-id="${escapeHtml(master.master_id)}" ${buttonDisabled ? "disabled" : ""}>${buttonLabel}</button></div></article>`;
+      }).join("") || '<p class="muted-text">暂无可用大师。</p>';
+      choices.querySelectorAll("[data-master-id]").forEach((button) => {
+        const pendingReview = reviews.find((item) => item.master_id === button.dataset.masterId && ["queued", "running"].includes(item.status));
+        if (pendingReview) button.closest(".master-review-choice")?.insertAdjacentHTML("beforeend", taskProgressHtml(pendingReview.progress, "大师点评正在后台生成，完成后会自动展示。"));
+      });
+      choices.querySelectorAll("[data-master-id]").forEach((button) => {
+        const existing = reviews.find((item) => item.master_id === button.dataset.masterId);
+        const isPending = existing && ["queued", "running"].includes(existing.status);
+        const canUse = quota.is_paid_user || quota.unlimited;
+        button.disabled = !canUse || isPending;
+        if (!canUse && !isPending) {
+          button.textContent = "付费会员可用";
+          button.title = "开通付费会员后可使用大师点评";
+          button.setAttribute("aria-label", "付费会员可用，开通后生成大师点评");
+        }
+        button.textContent = isPending ? "点评生成中" : existing ? "重新生成" : canUse ? "生成点评" : "开通会员";
+      });
+      choices.querySelectorAll("[data-master-title]").forEach((title) => {
+        const toggle = () => {
+          const existing = reviews.find((item) => item.master_id === title.dataset.masterTitle);
+          if (!existing || ["queued", "running"].includes(existing.status)) return;
+          const output = document.getElementById("masterReviewOutput");
+          if (!output) return;
+          if (!output.hidden && output.dataset.masterReviewId === String(existing.review_id || "")) {
+            output.hidden = true;
+          } else {
+            renderMasterReviewOutput(existing);
+          }
+        };
+        title.addEventListener("click", toggle);
+        title.addEventListener("keydown", (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); } });
+      });
+      choices.querySelectorAll("[data-master-id]").forEach((button) => button.addEventListener("click", async () => {
+        const existing = reviews.find((item) => item.master_id === button.dataset.masterId);
+        button.disabled = true;
+        try {
+          const result = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(report.report_id)}/master-reviews`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ master_id: button.dataset.masterId }) });
+          if (!result?.review) throw new Error("大师点评服务未返回有效任务");
+          renderMasterReviewOutput(result.review);
+          let current = result.review;
+          await trackMasterReview(report, current.review_id);
+          current.status = "completed";
+          for (let i = 0; i < 60 && ["queued", "running"].includes(current.status); i += 1) { await new Promise((resolve) => setTimeout(resolve, 2000)); const polled = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/master-reviews/${encodeURIComponent(current.review_id)}`); current = polled?.review; if (!current) throw new Error("大师点评状态返回无效"); renderMasterReviewOutput(current); }
+          if (!['queued', 'running'].includes(current.status)) await renderMasterReviews(report);
+        } catch (error) { const output = document.getElementById("masterReviewOutput"); if (output) { output.hidden = false; output.innerHTML = `<p class="muted-text">${escapeHtml(error.message || "点评暂不可用")}</p>`; } }
+        button.disabled = false;
+      }));
+    } catch (error) { choices.innerHTML = '<p class="muted-text">大师点评服务暂不可用。</p>'; }
   }
 
   function updateStockQuota(quota) {
     if (!quota) return;
     const free = document.getElementById("freeQuota");
     const paid = document.getElementById("paidQuota");
-    const value = String(quota.remaining_today ?? 0);
-    if (quota.is_paid_user) { if (paid) paid.textContent = value; } else if (free) free.textContent = value;
+    const freeWrap = document.getElementById("freeQuotaWrap");
+    const paidWrap = document.getElementById("paidQuotaWrap");
+    const value = quota.unlimited ? "无限" : String(quota.remaining_today ?? 0);
+    if (quota.unlimited) {
+      if (paid) paid.textContent = value;
+      if (freeWrap) freeWrap.hidden = true;
+      if (paidWrap) paidWrap.hidden = false;
+    } else if (quota.is_paid_user) {
+      if (paid) paid.textContent = value;
+      if (freeWrap) freeWrap.hidden = true;
+      if (paidWrap) paidWrap.hidden = false;
+    } else {
+      if (free) free.textContent = value;
+      if (freeWrap) freeWrap.hidden = false;
+      if (paidWrap) paidWrap.hidden = true;
+    }
+  }
+
+  function setupStockPersonalization(user, quota = {}) {
+    stockPersonalizationEnabled = Boolean(user?.is_paid || quota?.trial_available);
+    const panel = document.getElementById("personalizationPanel");
+    const access = document.getElementById("personalizationAccess");
+    const position = document.getElementById("positionSize");
+    const profit = document.getElementById("profitLoss");
+    const positionOutput = document.getElementById("positionOutput");
+    const profitOutput = document.getElementById("profitOutput");
+    const enabled = document.getElementById("enablePersonalization");
+    const sync = () => {
+      if (positionOutput) positionOutput.textContent = String(position?.value || 0);
+      if (profitOutput) profitOutput.textContent = String(profit?.value || 0);
+    };
+    const refreshSelection = () => {
+      const selected = stockPersonalizationEnabled && Boolean(enabled?.checked);
+      if (enabled) {
+        enabled.disabled = !stockPersonalizationEnabled;
+        if (!stockPersonalizationEnabled) enabled.checked = false;
+      }
+      [position, profit].forEach((input) => { if (input) input.disabled = !selected; });
+      panel?.classList.toggle("selection-off", !selected);
+    };
+    [position, profit].forEach((input) => {
+      if (input && !input.dataset.personalizationBound) {
+        input.dataset.personalizationBound = "true";
+        input.addEventListener("input", sync);
+      }
+    });
+    if (enabled && !enabled.dataset.personalizationBound) {
+      enabled.dataset.personalizationBound = "true";
+      enabled.addEventListener("change", refreshSelection);
+    }
+    sync();
+    if (panel) panel.classList.toggle("locked", false);
+    refreshSelection();
+    if (access) access.textContent = stockPersonalizationEnabled
+      ? (user?.is_paid ? "可选：勾选后本次生成个性化复评，每日最多 3 次。" : "可选：注册会员首次个股分析可试用一次个性化复评。")
+      : "请开通付费会员使用该功能。";
+  }
+
+  function renderPersonalization(report) {
+    const state = report?.personalization || { status: report?.personalized_analysis ? "legacy" : "not_requested", available: false };
+    const status = document.getElementById("personalizationStatus");
+    const text = document.getElementById("personalizedText");
+    const details = document.getElementById("personalizationDetails");
+    const badges = document.getElementById("personalizationBadges");
+    if ((!stockPersonalizationEnabled && !["completed", "queued", "running", "unavailable"].includes(state.status)) || ["not_requested", "legacy"].includes(state.status)) {
+      if (status) status.textContent = "基础研究报告";
+      if (text) text.textContent = stockPersonalizationEnabled ? "本次未选择个性化复评。" : "请开通付费会员使用个性化复评功能。";
+      if (details) { details.hidden = true; details.innerHTML = ""; }
+      if (badges) { badges.hidden = true; badges.innerHTML = ""; }
+      return;
+    }
+    if (status) status.textContent = state.status === "completed" ? "个性化复评已完成" : state.status === "unavailable" ? "个性化复评暂不可用" : "个性化复评处理中";
+    if (text) text.textContent = state.available ? (state.overview || report.personalized_analysis || "") : (state.message || report.personalized_analysis || "正在生成个性化复评。");
+    if (!details) return;
+    const balance = state.evidence_balance || {};
+    const scenarios = state.scenario_guidance || {};
+    const listText = (value) => Array.isArray(value) ? value.filter(Boolean).join("；") : (value || "");
+    const groups = [
+      ["当前持仓处境", [state.position_assessment || state.position_risk, state.profit_loss_assessment || state.profit_loss_context].filter(Boolean).join("\n")],
+      ["技术与价格位置", state.market_context || state.technical_range?.trend],
+      ["利好利空平衡", [["正向", listText(balance.positive)], ["负向", listText(balance.negative)], ["分歧", listText(balance.disputes)], ["待验证", listText(balance.unverified)]].filter(([, value]) => value).map(([label, value]) => `${label}：${value}`).join("\n")],
+      ["情景观察与风险动作", [["强势延续", scenarios.strong], ["震荡", scenarios.range], ["转弱", scenarios.weak], ["风险动作", listText(state.risk_actions || state.actions)]].filter(([, value]) => value).map(([label, value]) => `${label}：${value}`).join("\n")]
+    ].filter(([, value]) => value);
+    const refs = Array.isArray(state.evidence_refs) ? state.evidence_refs.filter(Boolean) : [];
+    if (badges) {
+      const trend = state.market_context ? "已评估趋势" : "趋势待补充";
+      badges.hidden = false;
+      badges.innerHTML = [state.position_band, state.profit_loss_band, trend, refs.length ? `依据 ${refs.length} 项` : "证据不足"].filter(Boolean).map((item) => `<span>${escapeHtml(item)}</span>`).join("");
+    }
+    details.hidden = !groups.length && !refs.length;
+    details.innerHTML = groups.map(([label, value]) => `<section><h4>${escapeHtml(label)}</h4><p>${escapeHtml(value)}</p></section>`).join("") + (refs.length ? `<div class="personalization-evidence"><b>依据：</b>${refs.map((item) => `<a href="#stockSourcesSection">${escapeHtml(item)}</a>`).join(" · ")}</div>` : '<div class="personalization-evidence muted-text">基础报告来源不足，本次仅作数据风险观察。</div>');
   }
 
   const stockJobStatusText = {
-    queued: "排队中",
-    running: "分析中",
+    queued: "智能体分析中请稍后",
+    running: "智能体分析中请稍后",
     completed: "已生成",
     needs_review: "需复核",
     failed: "生成失败"
@@ -644,6 +1334,15 @@
     const title = document.getElementById("reportTitle");
     const label = stockJobStatusText[job?.status] || job?.status || "等待查询";
     if (status) status.textContent = label;
+    renderStockJobProgress(job);
+    if (["queued", "running"].includes(job?.status)) {
+      const note = document.getElementById("stockReportDataNote");
+      const summary = document.getElementById("summaryText");
+      const sections = document.getElementById("stockReportSections");
+      if (note) note.textContent = "智能体分析中请稍后";
+      if (summary) summary.textContent = "智能体正在整理行情、公司信息、公告与研究证据。";
+      if (sections) sections.innerHTML = '<p class="muted-text">智能体分析中请稍后。</p>';
+    }
     if (title && job?.status === "queued") title.textContent = `${job.stock_name || job.stock_code || "个股"} 分析任务已创建`;
     if (title && job?.status === "running") title.textContent = `${job.stock_name || job.stock_code || "个股"} 正在分析`;
     if (title && job?.status === "needs_review") title.textContent = `${job.stock_name || job.stock_code || "个股"} 报告需复核`;
@@ -651,7 +1350,19 @@
     if (!meta) return;
     if (job?.status === "queued") meta.textContent = "任务已创建，正在等待分析资源。";
     else if (job?.status === "running") meta.textContent = "智能体正在整理公开行情、公告和新闻来源，请保持当前页面。";
-    else if (["needs_review", "failed"].includes(job?.status)) meta.textContent = `本次报告未向你展示：${job.error || "智能体返回的数据未通过完整性校验。"}`;
+    else if (job?.status === "needs_review" && job?.report_id) meta.textContent = `报告已生成，当前为待复核版本：${job.error || "部分来源或数据字段待核验。"}`;
+    else if (job?.status === "failed") meta.textContent = `本次报告生成失败：${job.error || "智能体调用或数据处理异常，请稍后重试。"}`;
+  }
+
+  function clearStockReportForNewJob(stock) {
+    const setText = (id, value) => { const element = document.getElementById(id); if (element) element.textContent = value; };
+    setText("reportTitle", `${stock || "个股"} 分析任务已创建`);
+    setText("summaryText", "智能体分析中请稍后。");
+    setText("stockReportDataNote", "正在创建新的分析任务，不复用历史报告。");
+    ["lastPrice", "changePct", "turnoverAmount", "peTtm"].forEach((id) => setText(id, "--"));
+    const sections = document.getElementById("stockReportSections");
+    if (sections) sections.innerHTML = '<p class="muted-text">智能体分析中请稍后。</p>';
+    renderStockSources([]);
   }
 
   function stockJobDetail(item) {
@@ -661,6 +1372,26 @@
     return "处理中";
   }
 
+  function stockHiddenReportsKey() {
+    const identity = stockAnalysisUser?.id || stockAnalysisUser?.email || "guest";
+    return `stockHiddenReports:${identity}`;
+  }
+
+  function readHiddenStockReports() {
+    try {
+      const value = JSON.parse(localStorage.getItem(stockHiddenReportsKey()) || "[]");
+      return new Set(Array.isArray(value) ? value.map(String) : []);
+    } catch (error) {
+      return new Set();
+    }
+  }
+
+  function hideStockReport(jobId) {
+    const hidden = readHiddenStockReports();
+    hidden.add(String(jobId));
+    try { localStorage.setItem(stockHiddenReportsKey(), JSON.stringify(Array.from(hidden).slice(-100))); } catch (error) { /* storage may be disabled */ }
+  }
+
   async function loadStockHistory() {
     const list = document.getElementById("stockHistoryList");
     const badge = document.getElementById("stockHistoryStatus");
@@ -668,14 +1399,113 @@
     try {
       const data = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/history`);
       updateStockQuota(data.quota);
-      list.innerHTML = (data.items || []).map((item) => `<div class="market-history-day"><time>${escapeHtml(item.stock_name || item.stock_code)}</time><div class="market-history-sessions"><span>${escapeHtml(stockJobStatusText[item.status] || item.status)}</span>${item.report_id ? `<button class="market-report-link" type="button" data-stock-report="${escapeHtml(item.report_id)}">查看报告</button>` : `<span>${escapeHtml(stockJobDetail(item))}</span>`}</div></div>`).join("") || '<span class="muted-text">暂无个股报告。</span>';
+      const hiddenReports = readHiddenStockReports();
+      const visibleItems = (data.items || []).filter((item) => !hiddenReports.has(String(item.job_id))).slice(0, 10);
+      list.innerHTML = visibleItems.map((item) => `<div class="market-history-day"><time>${escapeHtml(item.stock_name || item.stock_code)}</time><div class="market-history-sessions"><span>${escapeHtml(stockJobStatusText[item.status] || item.status)}</span>${item.report_id ? `<button class="market-report-link" type="button" data-stock-report="${escapeHtml(item.report_id)}">查看报告</button><button class="market-report-delete" type="button" data-stock-delete="${escapeHtml(item.job_id)}">删除</button>` : `<span>${escapeHtml(stockJobDetail(item))}</span>`}</div></div>`).join("") || '<span class="muted-text">暂无个股报告。</span>';
       badge.textContent = "已加载";
+      list.querySelectorAll("[data-stock-delete]").forEach((button) => button.addEventListener("click", async () => {
+        if (!window.confirm("\u786e\u5b9a\u5220\u9664\u8fd9\u4efd\u4e2a\u80a1\u62a5\u544a\u5417\uff1f\u5220\u9664\u540e\u4ec5\u4ece\u4f60\u7684\u62a5\u544a\u5217\u8868\u79fb\u9664\u3002")) return;
+        button.disabled = true;
+        try {
+          const jobId = button.dataset.stockDelete;
+          hideStockReport(jobId);
+          button.closest(".market-history-day")?.remove();
+          try {
+            await fetchJson(`${STOCK_ANALYSIS_API_BASE}/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE", credentials: "include" });
+          } catch (error) {
+            // Keep the report hidden locally when the API is unavailable. The
+            // account's next successful cleanup can still remove it server-side.
+          }
+          await loadStockHistory();
+        } catch (error) {
+          button.disabled = false;
+          window.alert(error.message || "\u5220\u9664\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002");
+        }
+      }));
       list.querySelectorAll("[data-stock-report]").forEach((button) => button.addEventListener("click", async () => {
         const report = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(button.dataset.stockReport)}`);
         renderStockReport(report);
         document.getElementById("report")?.scrollIntoView({ behavior: "smooth", block: "start" });
       }));
+      // A completed report is private to the current account. Open the newest
+      // one automatically so a page reload after a long-running agent task
+      // does not leave the user at an empty report shell.
+      const latestReport = visibleItems.find((item) => ["completed", "needs_review"].includes(item.status) && item.report_id);
+      if (latestReport) {
+        const report = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(latestReport.report_id)}`);
+        renderStockReport(report);
+      }
     } catch (error) { badge.textContent = "读取失败"; }
+  }
+
+  function sleep(ms) { return new Promise((resolve) => window.setTimeout(resolve, ms)); }
+
+  async function trackStockJob(jobId) {
+    if (!jobId || activeStockJobId === jobId) return;
+    activeStockJobId = jobId;
+    try { sessionStorage.setItem(STOCK_JOB_SESSION_KEY, jobId); } catch (error) { /* storage may be disabled */ }
+    while (activeStockJobId === jobId) {
+      try {
+        const state = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/jobs/${encodeURIComponent(jobId)}`);
+        updateStockQuota(state.quota);
+        setupStockPersonalization(stockAnalysisUser, state.quota);
+        const job = state.job;
+        setStockJobState(job);
+        if (["completed", "needs_review"].includes(job.status) && job.report_id) {
+          const report = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(job.report_id)}`);
+          renderStockReport(report);
+          await loadStockHistory();
+          activeStockJobId = "";
+          try { sessionStorage.removeItem(STOCK_JOB_SESSION_KEY); } catch (error) { /* storage may be disabled */ }
+          return;
+        }
+        if (job.status === "failed") {
+          activeStockJobId = "";
+          try { sessionStorage.removeItem(STOCK_JOB_SESSION_KEY); } catch (error) { /* storage may be disabled */ }
+          return;
+        }
+      } catch (error) {
+        // A transient request failure must not discard a task already running on the server.
+      }
+      await sleep(document.hidden ? 8000 : 2500);
+    }
+  }
+
+  async function trackMasterReview(report, reviewId) {
+    if (!reviewId || activeMasterReviewId === reviewId) return;
+    activeMasterReviewId = reviewId;
+    try { sessionStorage.setItem(MASTER_REVIEW_SESSION_KEY, JSON.stringify({ report_id: report.report_id, review_id: reviewId })); } catch (error) { /* storage may be disabled */ }
+    while (activeMasterReviewId === reviewId) {
+      try {
+        const data = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/master-reviews/${encodeURIComponent(reviewId)}`);
+        const review = data?.review;
+        if (!review) throw new Error("大师点评状态返回无效");
+        renderMasterReviewOutput(review);
+        if (!["queued", "running"].includes(review.status)) {
+          activeMasterReviewId = "";
+          try { sessionStorage.removeItem(MASTER_REVIEW_SESSION_KEY); } catch (error) { /* storage may be disabled */ }
+          await renderMasterReviews(report);
+          return;
+        }
+      } catch (error) {
+        // Keep the task active; the next request or a page return will recover it.
+      }
+      await sleep(document.hidden ? 8000 : 2500);
+    }
+  }
+
+  function resumeStockTasks() {
+    if (!document.getElementById("queryForm")) return;
+    try {
+      const jobId = sessionStorage.getItem(STOCK_JOB_SESSION_KEY);
+      if (jobId) trackStockJob(jobId);
+      const savedReview = JSON.parse(sessionStorage.getItem(MASTER_REVIEW_SESSION_KEY) || "null");
+      if (savedReview?.report_id && savedReview?.review_id) {
+        fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(savedReview.report_id)}`)
+          .then((report) => trackMasterReview(report, savedReview.review_id))
+          .catch(() => {});
+      }
+    } catch (error) { /* malformed or unavailable session storage */ }
   }
 
   async function initStockAnalysis() {
@@ -687,7 +1517,9 @@
     if (initialMeta) initialMeta.textContent = "正在确认账户登录状态。";
     try {
       const me = await authRequest("/me");
+      stockAnalysisUser = me.user || null;
       updateStockQuota(me.quota);
+      setupStockPersonalization(stockAnalysisUser, me.quota);
       if (initialStatus) initialStatus.textContent = "等待查询";
       if (initialMeta) initialMeta.textContent = "输入股票代码或名称后创建分析任务，完成的报告仅对当前账户可见。";
     } catch (error) {
@@ -698,6 +1530,9 @@
     if (requested) document.getElementById("stockCode").value = requested;
     document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.addEventListener("click", () => loadStockChart(button.dataset.stockChartPeriod || "day")));
     await loadStockHistory();
+    resumeStockTasks();
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) resumeStockTasks(); });
+    window.addEventListener("focus", resumeStockTasks);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const stock = document.getElementById("stockCode")?.value.trim() || "";
@@ -705,20 +1540,45 @@
       const submit = form.querySelector("button[type=submit]");
       if (!stock) return;
       submit.disabled = true;
+      clearStockReportForNewJob(stock);
       setStockJobState({ status: "queued" });
       try {
-        const response = await fetch(`${STOCK_ANALYSIS_API_BASE}/jobs`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stock, position_percent: Number(document.getElementById("positionSize")?.value || 0), profit_loss_percent: Number(document.getElementById("profitLoss")?.value || 0) }) });
+        const usePersonalization = Boolean(document.getElementById("enablePersonalization")?.checked && stockPersonalizationEnabled);
+        const payload = { stock, personalized: usePersonalization };
+        if (usePersonalization) {
+          payload.position_percent = Number(document.getElementById("positionSize")?.value || 0);
+          payload.profit_loss_percent = Number(document.getElementById("profitLoss")?.value || 0);
+        }
+        const response = await fetch(`${STOCK_ANALYSIS_API_BASE}/jobs`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || "创建任务失败");
         updateStockQuota(data.quota);
+        setupStockPersonalization(stockAnalysisUser, data.quota);
         const jobId = data.job.job_id;
-        for (let count = 0; count < 90; count += 1) {
+        trackStockJob(jobId);
+        return;
+        // The stock pipeline may perform data collection and then report
+        // synthesis. A richer report can legitimately take several minutes;
+        // timing out the browser must not turn a still-running job into a
+        // false failure message.
+        let finished = false;
+        for (let count = 0; count < 180; count += 1) {
           const state = await fetchJson(`${STOCK_ANALYSIS_API_BASE}/jobs/${encodeURIComponent(jobId)}`);
           updateStockQuota(state.quota);
+          setupStockPersonalization(stockAnalysisUser, state.quota);
           setStockJobState(state.job);
-          if (state.job.status === "completed" && state.job.report_id) { renderStockReport(await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(state.job.report_id)}`)); break; }
-          if (["needs_review", "failed"].includes(state.job.status)) break;
+          if (["completed", "needs_review"].includes(state.job.status) && state.job.report_id) {
+            finished = true;
+            renderStockReport(await fetchJson(`${STOCK_ANALYSIS_API_BASE}/reports/${encodeURIComponent(state.job.report_id)}`));
+            if (state.job.status === "needs_review" || !["queued", "running"].includes(state.job.personalization_status)) break;
+          }
+          if (state.job.status === "failed") { finished = true; break; }
           await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        if (!finished) {
+          setStockJobState({ status: "running", stock_name: stock });
+          const meta = document.getElementById("reportMeta");
+          if (meta) meta.textContent = "任务仍在生成，页面不会将超时误判为失败；稍后刷新即可查看报告。";
         }
         await loadStockHistory();
       } catch (error) {
@@ -1089,9 +1949,22 @@
     if (mood) mood.textContent = `情绪：${payload.mood || "--"}`;
     if (style) style.textContent = `风格：${payload.style || "--"}`;
     if (risk) risk.textContent = `风险：${payload.risk || "--"}`;
+    const snapshots = document.getElementById("marketSnapshotList");
+    const snapshotItems = Array.isArray(payload.market_snapshots) ? payload.market_snapshots.filter((entry) => entry && entry.market) : [];
+    if (snapshots) {
+      snapshots.hidden = !snapshotItems.length;
+      snapshots.innerHTML = snapshotItems.map((entry) => `<article class="market-snapshot-item"><header><strong>${escapeHtml(entry.market)}</strong><span class="${String(entry.change || "").includes("-") ? "down" : "up"}">${escapeHtml(entry.change || "--")}</span></header><b>${escapeHtml(entry.index_value || "--")}</b><small>成交额 ${escapeHtml(entry.turnover || "数据暂缺")}</small><p>${escapeHtml(entry.brief || "数据暂缺")}</p></article>`).join("");
+    }
     if (sections) {
       const entries = Array.isArray(payload.sections) ? payload.sections : [];
       sections.innerHTML = entries.map((section) => `<article class="report-card"><h3>${escapeHtml(section.title)}</h3><p>${escapeHtml(section.body)}</p></article>`).join("") || `<p>${escapeHtml(item.body || "暂无报告正文。")}</p>`;
+    }
+    const sourceSection = document.getElementById("marketSourcesSection");
+    const sourceList = document.getElementById("marketSources");
+    const sourceItems = Array.isArray(payload.sources) ? payload.sources.filter((entry) => entry?.url) : [];
+    if (sourceSection && sourceList) {
+      sourceSection.hidden = !sourceItems.length;
+      sourceList.innerHTML = sourceItems.map((entry) => `<a href="${escapeHtml(entry.url)}" target="_blank" rel="noreferrer"><strong>${escapeHtml(entry.source_name || "公开来源")}</strong><span>${escapeHtml(entry.title || "来源页面")}</span><small>${escapeHtml(entry.published_at || "时间待核验")}</small></a>`).join("");
     }
     let active = "沪市";
     const tabs = Array.from(document.querySelectorAll("[data-market]"));
@@ -1162,15 +2035,19 @@
     document.getElementById("memberPoints")?.replaceChildren(document.createTextNode(String(user.points ?? 0)));
     const setQuota = (id, feature) => {
       const quota = entitlements[feature] || {};
-      document.getElementById(id)?.replaceChildren(document.createTextNode(`${quota.remaining_today ?? 0}/${quota.daily_limit ?? 0}`));
+      const value = quota.unlimited ? "无限" : quota.quota_type === "lifetime" ? `${quota.remaining_today ?? 0} 次赠送` : `${quota.remaining_today ?? 0}/${quota.daily_limit ?? 0}`;
+      document.getElementById(id)?.replaceChildren(document.createTextNode(value));
     };
     setQuota("memberStockQuota", "stock"); setQuota("memberQuestionQuota", "question"); setQuota("memberScreeningQuota", "screening");
-    document.getElementById("freeAskQuota")?.replaceChildren(document.createTextNode(String(entitlements.question?.remaining_today ?? 0)));
-    document.getElementById("freeScreenerQuota")?.replaceChildren(document.createTextNode(String(entitlements.screening?.remaining_today ?? 0)));
+    const questionQuota = entitlements.question || {};
+    document.getElementById("freeAskQuota")?.replaceChildren(document.createTextNode(questionQuota.unlimited ? "无限" : String(questionQuota.remaining_today ?? 0)));
+    const questionLabel = document.getElementById("askQuotaLabel");
+    if (questionLabel) questionLabel.firstChild.textContent = questionQuota.unlimited ? "问答额度 " : questionQuota.quota_type === "lifetime" ? "剩余赠送问答 " : "今日剩余问答 ";
+    document.getElementById("freeScreenerQuota")?.replaceChildren(document.createTextNode(entitlements.screening?.unlimited ? "无限" : String(entitlements.screening?.remaining_today ?? 0)));
     const rules = Array.isArray(data.rules) ? data.rules : [];
     const labelsByFeature = { stock: "个股分析", question: "财经问答", screening: "量化选股" };
     const holder = document.getElementById("memberExchangeRules");
-    if (holder) holder.innerHTML = rules.filter((rule) => rule.enabled).map((rule) => `<button type="button" class="secondary-button" data-member-redeem="${escapeHtml(rule.feature)}">${escapeHtml(labelsByFeature[rule.feature] || rule.feature)}：${escapeHtml(rule.cost)} 积分换 ${escapeHtml(rule.units)} 次</button>`).join("") || "<span class=\"muted-text\">当前没有可兑换权益。</span>";
+    if (holder) holder.innerHTML = rules.filter((rule) => rule.enabled && ["stock", "question"].includes(rule.feature)).map((rule) => `<button type="button" class="secondary-button" data-member-redeem="${escapeHtml(rule.feature)}">${escapeHtml(labelsByFeature[rule.feature] || rule.feature)}：${escapeHtml(rule.cost)} 积分换 ${escapeHtml(rule.units)} 次</button>`).join("") || "<span class=\"muted-text\">当前没有可兑换权益。</span>";
     holder?.querySelectorAll("[data-member-redeem]").forEach((button) => button.addEventListener("click", async () => {
       try { renderMemberSummary(await membershipRequest("/redeem", { method: "POST", body: JSON.stringify({ feature: button.dataset.memberRedeem }) })); setMemberMessage("兑换成功，额度已即时增加。"); }
       catch (error) { setMemberMessage(error.message); }
@@ -1179,15 +2056,48 @@
 
   async function loadMemberSummary() {
     const data = await membershipRequest("/summary");
+    const email = String(data.user?.email || "guest").trim().toLowerCase();
+    askHistoryKey = `financeAskHistory:${email || "guest"}`;
+    renderAskHistory();
     renderMemberSummary(data);
-    const ledger = await membershipRequest("/points");
     const holder = document.getElementById("memberPointLedger");
-    if (holder) holder.innerHTML = (Array.isArray(ledger) ? ledger : []).map((item) => `<span>${escapeHtml(String(item.created_at || "").slice(0, 16))}｜${escapeHtml(item.note)}｜${Number(item.delta) > 0 ? "+" : ""}${escapeHtml(item.delta)} 分｜余额 ${escapeHtml(item.balance_after)}</span>`).join("") || "<span>暂无积分流水。</span>";
+    if (!holder) return data;
+    try {
+      const ledger = await membershipRequest("/points");
+      if (holder) holder.innerHTML = (Array.isArray(ledger) ? ledger : []).map((item) => `<span>${escapeHtml(String(item.created_at || "").slice(0, 16))}｜${escapeHtml(item.note)}｜${Number(item.delta) > 0 ? "+" : ""}${escapeHtml(item.delta)} 分｜余额 ${escapeHtml(item.balance_after)}</span>`).join("") || "<span>暂无积分流水。</span>";
+    } catch (error) {
+      // The entitlement summary is still usable when the secondary ledger read fails.
+      if (holder) holder.innerHTML = "<span>积分流水暂不可用，请稍后刷新。</span>";
+    }
     return data;
   }
 
   async function initMembershipPage() {
-    if (!document.getElementById("memberPoints")) return;
+    if (!document.getElementById("memberAsk")) return;
+    initAskHistory();
+    const earlyQuestionForm = document.getElementById("askForm");
+    if (earlyQuestionForm && !earlyQuestionForm.dataset.questionBound) {
+      earlyQuestionForm.dataset.questionBound = "true";
+      earlyQuestionForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const input = document.getElementById("askInput");
+        const answer = document.getElementById("askAnswer");
+        const button = document.getElementById("askSubmit");
+        if (!input?.value.trim()) return;
+        button.disabled = true;
+        renderQuestionAnswer(answer, "", "loading");
+        try {
+          const payload = await questionRequest(input.value.trim());
+          renderQuestionAnswer(answer, payload.answer);
+          saveAskHistory(input.value.trim(), payload.answer);
+          await loadMemberSummary();
+        } catch (error) {
+          renderQuestionAnswer(answer, error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
     try { await loadMemberSummary(); }
     catch (error) {
       const alreadyRedirected = new URLSearchParams(window.location.search).get("auth") === "1";
@@ -1198,16 +2108,80 @@
       setMemberMessage(error.status === 401 ? "登录状态未生效，请重新登录后刷新本页。" : `会员信息读取失败：${error.message || "请稍后刷新重试"}`);
       return;
     }
+    const planHolder = document.getElementById("membershipPlans");
+    const historyHolder = document.getElementById("cardCodeHistory");
+    const redeemForm = document.getElementById("cardCodeRedeemForm");
+    const redeemMessage = document.getElementById("cardCodeRedeemMessage");
+    const renderPlans = async () => {
+      if (!planHolder) return;
+      const data = await membershipRequest("/plans");
+      planHolder.innerHTML = (data.plans || []).map((plan) => `<a class="membership-plan" href="https://pay.ldxp.cn/shop/DA3HV07I" target="_blank" rel="noreferrer"><strong>${escapeHtml(plan.display_name)}</strong><span>${escapeHtml(plan.price_yuan)} 元</span><small>${escapeHtml(plan.duration_days)} 天付费权益</small></a>`).join("") || "<span class=\"muted-text\">套餐暂未开放。</span>";
+    };
+    const renderCardHistory = async () => {
+      if (!historyHolder) return;
+      const data = await membershipRequest("/card-codes/history");
+      const items = data.items || [];
+      historyHolder.hidden = items.length === 0;
+      historyHolder.innerHTML = items.length ? `<strong>最近核销</strong>${items.map((item) => `<span>${escapeHtml(item.display_name)} ${escapeHtml(item.masked_code)} · ${escapeHtml(String(item.redeemed_at || "").slice(0, 10))} · 到期 ${escapeHtml(String(item.redeemed_expires_at || "").slice(0, 10))}</span>`).join("")}` : "";
+    };
+    document.getElementById("showCardCodeRedeem")?.addEventListener("click", () => {
+      if (redeemForm) { redeemForm.hidden = !redeemForm.hidden; if (!redeemForm.hidden) document.getElementById("cardCodeInput")?.focus(); }
+    });
+    redeemForm?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const input = document.getElementById("cardCodeInput");
+      const button = document.getElementById("cardCodeRedeemSubmit");
+      const code = input?.value.trim() || "";
+      if (!code) return;
+      button.disabled = true;
+      if (redeemMessage) redeemMessage.textContent = "正在核销卡密...";
+      try {
+        const data = await membershipRequest("/card-codes/redeem", { method: "POST", body: JSON.stringify({ code }) });
+        if (redeemMessage) redeemMessage.textContent = `${data.plan?.display_name || "会员卡"}核销成功，会员有效期至 ${String(data.expires_at || "").slice(0, 10)}。`;
+        if (input) input.value = "";
+        await loadMemberSummary();
+        await renderCardHistory();
+      } catch (error) { if (redeemMessage) redeemMessage.textContent = error.message || "卡密暂时无法核销。"; }
+      finally { button.disabled = false; }
+    });
+    try { await Promise.all([renderPlans(), renderCardHistory()]); }
+    catch (error) { if (redeemMessage) redeemMessage.textContent = "会员套餐信息暂时无法读取，请稍后刷新。"; }
+    const referralMessage = document.getElementById("referralMessage");
+    const referralHistory = document.getElementById("referralHistory");
+    const referralCode = document.getElementById("referralCode");
+    const renderReferral = async () => {
+      const data = await membershipRequest("/referral");
+      if (referralCode) referralCode.value = data.referral_code || "";
+      document.getElementById("referralCount")?.replaceChildren(document.createTextNode(String(data.invited_count ?? 0)));
+      document.getElementById("referralRewardPoints")?.replaceChildren(document.createTextNode(String(data.reward_points ?? 0)));
+      if (referralHistory) referralHistory.innerHTML = (data.items || []).map((item) => `<span>${escapeHtml(item.member)} · ${escapeHtml(String(item.created_at || "").slice(0, 10))} · +${escapeHtml(item.points)} 积分</span>`).join("") || "<span>暂无成功邀请记录。</span>";
+      return data.referral_code || "";
+    };
+    const copyReferral = async (kind) => {
+      const code = referralCode?.value || await renderReferral();
+      const value = kind === "link" ? new URL(`./register.html?ref=${encodeURIComponent(code)}`, window.location.href).href : code;
+      try {
+        await navigator.clipboard.writeText(value);
+        await membershipRequest(`/referral/copy-event?kind=${encodeURIComponent(kind)}`, { method: "POST" });
+        if (referralMessage) referralMessage.textContent = kind === "link" ? "邀请链接已复制。" : "邀请码已复制。";
+      } catch (error) {
+        if (referralMessage) referralMessage.textContent = "复制未完成，请手动复制邀请码。";
+      }
+    };
+    document.getElementById("copyReferralCode")?.addEventListener("click", () => copyReferral("code"));
+    document.getElementById("copyReferralLink")?.addEventListener("click", () => copyReferral("link"));
+    try { await renderReferral(); }
+    catch (error) { if (referralMessage) referralMessage.textContent = "邀请信息暂时无法读取，请稍后刷新。"; }
     document.getElementById("memberRefresh")?.addEventListener("click", () => loadMemberSummary().catch((error) => setMemberMessage(error.message)));
     document.getElementById("memberCheckIn")?.addEventListener("click", async () => {
       try { const data = await membershipRequest("/check-in", { method: "POST" }); renderMemberSummary(data); setMemberMessage(`签到成功，获得 ${data.awarded} 积分。`); await loadMemberSummary(); }
       catch (error) { setMemberMessage(error.message); }
     });
-    document.getElementById("askForm")?.addEventListener("submit", async (event) => {
+    if (!document.getElementById("askForm")?.dataset.questionBound) document.getElementById("askForm")?.addEventListener("submit", async (event) => {
       event.preventDefault(); const input = document.getElementById("askInput"); const answer = document.getElementById("askAnswer"); const button = document.getElementById("askSubmit");
       if (!input?.value.trim()) return;
       button.disabled = true; answer.textContent = "智能体正在检索并分析公开信息...";
-      try { const data = await fetch("http://127.0.0.1:8100/api/questions", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: input.value.trim() }) }); const payload = await data.json(); if (!data.ok) throw new Error(payload.detail || "问答生成失败"); answer.textContent = payload.answer; await loadMemberSummary(); }
+      try { const payload = await questionRequest(input.value.trim()); answer.textContent = payload.answer; await loadMemberSummary(); }
       catch (error) { answer.textContent = error.message; } finally { button.disabled = false; }
     });
     document.getElementById("stockPickerForm")?.addEventListener("submit", async (event) => {
@@ -1356,7 +2330,7 @@
       if (note) {
         if (round.status === "settled") note.textContent = `本期已结算：${round.outcome === "bull" ? "上证指数上涨" : round.outcome === "bear" ? "上证指数下跌" : "上证指数平盘，本期不奖不扣"}。`;
         else if (round.status === "locked") note.textContent = "本期预测已锁定，等待目标交易日收盘自动结算。";
-        else note.textContent = `预测上证指数下一交易日收盘涨跌，${String(round.lock_at || "").slice(0, 16).replace("T", " ")} 锁定。`;
+        else note.textContent = `预测上证指数下一交易日收盘涨跌，${String(round.lock_at || "").slice(0, 16).replace("T", " ")} 锁定。猜对积分+1，猜错积分-1。`;
       }
       if (!signedIn) {
         if (points) points.textContent = "登录后可见";
@@ -1411,6 +2385,7 @@
     initHomeCalendar();
     initStockEntry();
     initAuthPages();
+    initSiteNavigation();
     initHeaderAccount();
     initStockAnalysis();
     initMarketDigest();

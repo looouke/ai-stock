@@ -11,11 +11,11 @@ router = APIRouter()
 @router.post("", response_model=QuestionResponse)
 async def ask_question(request: QuestionRequest, user: dict = Depends(current_user)) -> QuestionResponse:
     if not account_service.consume(user, "question"):
-        raise HTTPException(status_code=429, detail="今日财经问答额度已用完，可使用积分兑换额外次数")
+        raise HTTPException(status_code=429, detail="注册赠送的财经问答次数已用完，请充值开通付费会员后继续使用")
     try:
         response = await QuestionService().answer(request, user)
         response.remaining_today = account_service.entitlements(account_service.get_user(user["id"]))["question"]["remaining_today"]
         return response
-    except Exception:
+    except Exception as exc:
         account_service.refund(user["id"], "question")
-        raise
+        raise HTTPException(status_code=502, detail="财经问答智能体暂时未返回有效内容，请稍后重试。") from exc

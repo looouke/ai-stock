@@ -3,12 +3,24 @@ from __future__ import annotations
 from datetime import datetime
 import json
 from pathlib import Path
+from urllib.parse import urlparse
 from uuid import uuid4
 
 import httpx
 
-from app.agents.openclaw_client import OpenClawAgentClient
-from app.agents.picoclaw_client import PicoClawAgentClient
+
+def is_direct_evidence_url(value: str) -> bool:
+    try:
+        parsed = urlparse(str(value or "").strip())
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    target = f"{parsed.netloc.lower()}{parsed.path.lower()}"
+    blocked = ("google.", "bing.", "baidu.com/s", "so.com/s", "sogou.com/web", "tavily.com/search")
+    return not any(token in target for token in blocked)
+
+from app.agents.unified_client import create_agent_client, normalize_provider, provider_label
 from app.core.config import settings
 from app.models.schemas import (
     AdminAgentSettings,
@@ -28,8 +40,9 @@ class AdminContentService:
     def __init__(self) -> None:
         self._store_path = Path(__file__).resolve().parents[2] / "data" / "admin_content_store.json"
         self._agent_settings = AdminAgentSettings(
-            enabled=settings.analysis_provider == "openclaw",
-            provider="openclaw",
+            enabled=bool(settings.openclaw_endpoint),
+            provider="http_task",
+            protocol="json_http",
             endpoint=settings.openclaw_endpoint or "",
             api_key=settings.openclaw_api_key or "",
             timeout_seconds=int(settings.openclaw_timeout_seconds),
@@ -39,16 +52,36 @@ class AdminContentService:
             question_answer_task=settings.openclaw_question_task,
         )
         self._agent_task_prompts = self._default_agent_task_prompts()
+        self._site_navigation: dict[str, str] = {"log_url": ""}
         self._content_pool: dict[str, AdminAIContentItem] = {}
         self._load_store()
+
+    def get_site_navigation(self) -> dict[str, str]:
+        return {"log_url": str(self._site_navigation.get("log_url") or "")}
+
+    def update_site_navigation(self, log_url: str) -> dict[str, str]:
+        self._site_navigation = {"log_url": log_url}
+        self._save_store()
+        return self.get_site_navigation()
 
     def get_agent_settings(self) -> AdminAgentSettings:
         return self._agent_settings
 
+    def get_agent_settings_public(self) -> AdminAgentSettings:
+        """Never expose a saved provider secret through the admin read API."""
+        data = self._agent_settings.model_dump()
+        data["api_key"] = ""
+        return AdminAgentSettings(**data)
+
     def update_agent_settings(self, payload: AdminAgentSettings) -> AdminAgentSettings:
+        data = payload.model_dump()
+        if not data.get("api_key"):
+            data["api_key"] = self._agent_settings.api_key
+        data["provider"] = normalize_provider(data.get("provider"), data.get("protocol"))
+        payload = AdminAgentSettings(**data)
         self._agent_settings = payload
         self._save_store()
-        return self._agent_settings
+        return self.get_agent_settings_public()
 
     def list_agent_task_prompts(self) -> AdminAgentTaskPromptResponse:
         self._ensure_agent_task_prompt_defaults()
@@ -81,6 +114,55 @@ class AdminContentService:
 
     async def check_agent_status(self) -> AdminAgentStatus:
         cfg = self._agent_settings
+        provider = normalize_provider(cfg.provider, cfg.protocol)
+        if not cfg.enabled:
+            return AdminAgentStatus(configured=False, ok=False, message="\u667a\u80fd\u4f53\u670d\u52a1\u672a\u542f\u7528")
+        if provider not in {"mock", "hermes_local"} and not cfg.endpoint:
+            return AdminAgentStatus(configured=False, ok=False, message="\u672a\u914d\u7f6e\u667a\u80fd\u4f53\u63a5\u53e3\u5730\u5740")
+        if provider == "hermes_local" and not (cfg.command or cfg.endpoint):
+            return AdminAgentStatus(configured=False, ok=False, message="\u672a\u914d\u7f6e Hermes \u547d\u4ee4")
+        try:
+            await create_agent_client(cfg, timeout_seconds=min(cfg.timeout_seconds, 15)).run_task(
+                "health_check",
+                input_payload={"ping": "ok"},
+                output_schema={"status": "string"},
+                tools=[],
+                instructions=["Return a JSON object with a status field."],
+            )
+        except Exception as exc:
+            # Older HTTP bridges can execute production tasks but do not expose
+            # the optional health_check task. Preserve compatibility while new
+            # providers use the real-task path above.
+            if provider == "http_task" and await self._http_health_fallback(cfg):
+                return AdminAgentStatus(
+                    configured=True,
+                    ok=True,
+                    message=f"\u667a\u80fd\u4f53\u8fde\u63a5\u6b63\u5e38 ({provider_label(provider)})",
+                )
+            return AdminAgentStatus(
+                configured=True,
+                ok=False,
+                message=self._format_agent_error(str(exc) or exc.__class__.__name__, provider),
+            )
+        return AdminAgentStatus(
+            configured=True,
+            ok=True,
+            message=f"\u667a\u80fd\u4f53\u8fde\u63a5\u6b63\u5e38 ({provider_label(provider)})",
+        )
+
+    async def _http_health_fallback(self, cfg: AdminAgentSettings) -> bool:
+        endpoint = cfg.endpoint.rstrip("/")
+        health_url = endpoint.rsplit("/", 1)[0] + "/health" if endpoint.endswith("/task") else endpoint + "/health"
+        headers = {"Authorization": f"Bearer {cfg.api_key}"} if cfg.api_key else {}
+        try:
+            async with httpx.AsyncClient(timeout=min(cfg.timeout_seconds, 15), trust_env=False) as client:
+                response = await client.get(health_url, headers=headers)
+                response.raise_for_status()
+                return isinstance(response.json(), dict)
+        except Exception:
+            return False
+
+        # Kept below for migration reference; the unified return above owns runtime checks.
         if not cfg.enabled:
             return AdminAgentStatus(configured=False, ok=False, message="智能体总开关未启用")
         if not cfg.endpoint:
@@ -126,7 +208,7 @@ class AdminContentService:
             )
         tasks = data.get("tasks") or data.get("available_tasks") or data.get("registered_tasks") or []
         task_text = f"；可用任务：{', '.join(tasks)}" if isinstance(tasks, list) and tasks else ""
-        return AdminAgentStatus(configured=True, ok=True, message=f"PicoClaw API Bridge 连接正常{task_text}")
+        return AdminAgentStatus(configured=True, ok=True, message=f"智能体连接正常{task_text}")
 
     def list_ai_content(self, module: str | None = None, status: str | None = None) -> AdminAIContentResponse:
         # Individual-stock reports are private user records. Their exception
@@ -287,7 +369,7 @@ class AdminContentService:
             snapshots = payload.get("market_snapshots") if isinstance(payload.get("market_snapshots"), list) else []
             markets = {str(snapshot.get("market") or "") for snapshot in snapshots if isinstance(snapshot, dict)}
             sources = payload.get("sources") if isinstance(payload.get("sources"), list) else []
-            valid_sources = [item for item in sources if isinstance(item, dict) and str(item.get("url") or "").startswith(("http://", "https://"))]
+            valid_sources = [item for item in sources if isinstance(item, dict) and is_direct_evidence_url(item.get("url") or "")]
             has_risk = bool(payload.get("risk_factors")) or "风险" in item.body
             if payload.get("market_open") is not True or not expected_markets.issubset(markets) or len(valid_sources) < 2 or not has_risk:
                 return False
@@ -381,24 +463,25 @@ class AdminContentService:
                 tools=["market-data", "baidu-search", "duckduckgo-search", "news-search"],
                 output_usage="用于首页大盘卡片和大盘详情页，后台审核后展示。",
                 prompt=(
-                    "分析指定交易日 A 股大盘。分别覆盖沪市、深市、创业板，结合指数表现、成交额、"
-                    "板块轮动、资金偏好、政策与外部变量。首页输出短摘要，详情页输出完整结构化报告。"
-                    "不得给出确定性买卖建议。"
+                    "围绕指定交易日 A 股市场，说明市场方向与分化、成交和风格、板块轮动、"
+                    "资金偏好、政策或外部变量，以及后续观察重点。结论应基于已取得的公开证据，"
+                    "不提供确定性买卖建议。"
                 ),
             ),
             AdminAgentTaskPromptConfig(
                 module="stock",
                 label="个股分析",
-                task_name="stock_analysis_report",
+                task_name="stock_research_generate",
                 tools=[],
                 output_usage="用于个股页 AI report，后台审核后展示。",
                 prompt=(
                     "你是 A 股个股研究编辑。先取得可核验事实，再形成判断。优先使用交易所公告、巨潮资讯、"
                     "公司正式披露、定期报告和可信财经媒体；社区舆情只作低权重补充。报告按核心结论、消息与公司事件、"
                     "基本面与估值、技术面与量价、资金与筹码、机构预期与行业比较、催化剂与风险、待验证事项组织。"
-                    "每项内容区分事实数据、AI 判断和待验证事项；关键结论关联来源标题。网站会传入已验证结构化数据，"
-                    "只能如实引用，字段不可用时必须说明数据暂未接入。至少给出两条直接访问的公告、文章或 PDF URL，"
-                    "禁止搜索结果页、禁止编造数据与来源、禁止确定性收益承诺或买卖指令。允许调用的技能为空时自行选择合适能力。"
+                    "以信息完整和可用为优先，不设置每章固定字数；有充分证据时展开重要指标、趋势、驱动、反方证据和待验证条件，"
+                    "每项区分事实数据、AI 判断和待验证事项。网站会传入已验证结构化数据，只能如实引用，字段不可用时必须说明数据暂未接入。"
+                    "来源按实际证据返回，优先直接访问的公告、文章或 PDF URL；无法取得时返回 source_insufficient，不编造数据、来源或发布时间。"
+                    "先完成研究，再在最后一步压缩为结构化 JSON；禁止搜索结果页、确定性收益承诺或买卖指令。允许调用的技能为空时自行选择合适能力。"
                 ),
             ),
             AdminAgentTaskPromptConfig(
@@ -447,14 +530,25 @@ class AdminContentService:
         return datetime.now().isoformat(timespec="seconds")
 
     def _format_agent_error(self, message: str, provider: str) -> str:
+        provider = normalize_provider(provider)
+        lowered = message.lower()
+        if "timeout" in lowered:
+            return "\u667a\u80fd\u4f53\u8fde\u63a5\u8d85\u65f6\uff0c\u8bf7\u786e\u8ba4\u670d\u52a1\u5df2\u542f\u52a8\u4e14\u7f51\u7edc\u53ef\u8fbe\u3002"
+        if "no such file" in lowered or "not found" in lowered:
+            return "\u667a\u80fd\u4f53\u547d\u4ee4\u4e0d\u5b58\u5728\uff0c\u8bf7\u68c0\u67e5\u547d\u4ee4\u8def\u5f84\u6216\u63a5\u53e3\u5730\u5740\u3002"
+        if "connection" in lowered or "connecterror" in lowered:
+            return "\u65e0\u6cd5\u8fde\u63a5\u667a\u80fd\u4f53\u670d\u52a1\uff0c\u8bf7\u786e\u8ba4\u5730\u5740\u3001\u534f\u8bae\u548c\u670d\u52a1\u72b6\u6001\u3002"
+        return f"\u667a\u80fd\u4f53\u8c03\u7528\u5931\u8d25 ({provider_label(provider)})\uff1a{message[:180]}"
+
+        # Legacy provider-specific messages below are intentionally unreachable.
         if message in {"TimeoutError", "ReadTimeout", "ConnectTimeout"}:
             if provider == "picoclaw_bridge":
-                return "连接 PicoClaw API Bridge 超时，请确认 Bridge 服务已启动、端口 8765 已开放，并监听 /task。"
+                return "智能体连接超时，请确认服务已启动、地址可达且接口路径正确。"
             return "连接智能体接口超时，请确认服务已启动且网络可达。"
         if provider == "picoclaw" and "HTTP 404" in message:
-            return "PicoClaw WebSocket 路由不存在，请确认 Pico Channel 已启用，或改用 PicoClaw API Bridge 的 HTTP /task 地址。"
+            return "智能体 WebSocket 路由不存在，请确认协议和接口地址正确。"
         if provider == "picoclaw_bridge" and "Connection" in message:
-            return "无法连接 PicoClaw API Bridge，请确认 Bridge 服务已启动并监听 /task。"
+            return "无法连接智能体服务，请确认服务已启动并监听配置的接口地址。"
         return message
 
     def _load_store(self) -> None:
@@ -465,7 +559,12 @@ class AdminContentService:
         except (OSError, json.JSONDecodeError):
             return
         if data.get("agent_settings"):
-            self._agent_settings = AdminAgentSettings(**data["agent_settings"])
+            agent_data = dict(data["agent_settings"])
+            agent_data["provider"] = normalize_provider(agent_data.get("provider"), agent_data.get("protocol"))
+            agent_data.setdefault("protocol", "json_http")
+            agent_data.setdefault("command", "")
+            agent_data.setdefault("model", "")
+            self._agent_settings = AdminAgentSettings(**agent_data)
         if data.get("agent_task_prompts"):
             self._agent_task_prompts = [
                 AdminAgentTaskPromptConfig(**item)
@@ -473,6 +572,8 @@ class AdminContentService:
                 if item.get("module")
             ]
             self._ensure_agent_task_prompt_defaults()
+        if isinstance(data.get("site_navigation"), dict):
+            self._site_navigation = {"log_url": str(data["site_navigation"].get("log_url") or "")}
         self._content_pool = {
             item["id"]: AdminAIContentItem(**item)
             for item in data.get("content_pool", [])
@@ -484,6 +585,7 @@ class AdminContentService:
         payload = {
             "agent_settings": self._agent_settings.model_dump(),
             "agent_task_prompts": [item.model_dump() for item in self._agent_task_prompts],
+            "site_navigation": self.get_site_navigation(),
             "content_pool": [item.model_dump() for item in self._content_pool.values()],
         }
         self._store_path.write_text(

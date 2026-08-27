@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 from html import unescape
 from html.parser import HTMLParser
 import re
+from types import SimpleNamespace
 from typing import Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
-from app.agents.openclaw_client import OpenClawAgentClient
+from app.agents.unified_client import create_agent_client, provider_label
 from app.core.config import settings
 from app.models.schemas import CalendarEvent, FixedPageSource
 
@@ -402,13 +404,9 @@ class BaiduCalendarNewsSource:
 
 class AgentCalendarNewsSource:
     def __init__(self) -> None:
-        self.client = OpenClawAgentClient(
-            settings.openclaw_endpoint,
-            api_key=settings.openclaw_api_key,
-            timeout_seconds=settings.openclaw_timeout_seconds,
-        )
         self._task_config_provider = None
         self._agent_settings_provider = None
+        self.last_diagnostic: dict[str, object] = {}
 
     def set_task_config_provider(self, provider) -> None:
         self._task_config_provider = provider
@@ -417,11 +415,14 @@ class AgentCalendarNewsSource:
         self._agent_settings_provider = provider
 
     async def collect(self, event_date: str, query_template: str, max_results: int) -> list[CalendarEvent]:
+        self.last_diagnostic = {}
         agent_settings = self._agent_settings_provider() if self._agent_settings_provider else None
-        endpoint = agent_settings.endpoint if agent_settings and agent_settings.enabled else settings.openclaw_endpoint
-        api_key = agent_settings.api_key if agent_settings and agent_settings.enabled else settings.openclaw_api_key
-        timeout_seconds = agent_settings.timeout_seconds if agent_settings and agent_settings.enabled else settings.openclaw_timeout_seconds
-        if not endpoint:
+        agent_settings = agent_settings if agent_settings and agent_settings.enabled else SimpleNamespace(
+            enabled=bool(settings.openclaw_endpoint), provider="http_task", protocol="json_http",
+            endpoint=settings.openclaw_endpoint or "", api_key=settings.openclaw_api_key or "",
+            command="", model="", timeout_seconds=settings.openclaw_timeout_seconds,
+        )
+        if not agent_settings.enabled or (agent_settings.provider not in {"mock", "hermes_local"} and not agent_settings.endpoint):
             return []
 
         query = query_template.format(date=event_date)
@@ -448,11 +449,7 @@ class AgentCalendarNewsSource:
             "Do not return search engine result pages as source_url.",
             "Each item must include title, summary, source_name, source_url, time, category, importance, and tags.",
         ]
-        client = OpenClawAgentClient(
-            endpoint,
-            api_key=api_key or None,
-            timeout_seconds=timeout_seconds,
-        )
+        client = create_agent_client(agent_settings, timeout_seconds=agent_settings.timeout_seconds)
         data = await client.run_task(
             task_name,
             input_payload={
@@ -460,6 +457,7 @@ class AgentCalendarNewsSource:
                 "query": query,
                 "market": "CN-A",
                 "max_results": max_results,
+                "allow_local_search_fallback": False,
                 "requirements": [item for item in instructions if item],
             },
             output_schema={
@@ -480,31 +478,46 @@ class AgentCalendarNewsSource:
             tools=tools,
             instructions=[item for item in instructions if item],
         )
+        self.last_diagnostic = {
+            "agent_status": str(data.get("agent_status") or data.get("_agent_meta", {}).get("agent_status") or "success"),
+            "raw_output_length": int(data.get("raw_output_length") or 0),
+            "recovery_mode": str(data.get("recovery_mode") or "strict_json"),
+        }
 
         raw_items = data.get("items") or data.get("events") or []
         events: list[CalendarEvent] = []
         for index, item in enumerate(raw_items[:max_results], start=1):
             if not isinstance(item, dict):
                 continue
-            source_url = item.get("source_url") or item.get("url")
-            if not is_usable_content_url(source_url):
+            raw_source_url = item.get("source_url") or item.get("url")
+            source_url = str(raw_source_url) if is_usable_content_url(raw_source_url) else None
+            title = str(item.get("title") or "").strip()
+            summary = str(item.get("summary") or item.get("content") or "").strip()
+            if len(title) < 2 or len(summary) < 8:
                 continue
             original_source = str(item.get("source_name") or item.get("source") or "").strip()
             tags = item.get("tags")
             if original_source:
                 tags = [*(tags if isinstance(tags, list) else []), original_source]
+            if not source_url:
+                tags = [*(tags if isinstance(tags, list) else []), "来源待核验"]
+            stable_key = str(source_url or title).strip().lower()
+            stable_id = hashlib.sha256(stable_key.encode("utf-8")).hexdigest()[:16]
             events.append(
                 CalendarEvent(
-                    id=f"agent-{event_date}-{index}",
+                    id=f"agent-{event_date}-{stable_id}",
                     date=event_date,
                     time=self._safe_time(item.get("time"), index),
                     category=str(item.get("category") or "news"),
-                    title=str(item.get("title") or "财经新闻").strip(),
-                    summary=str(item.get("summary") or "暂无摘要。").strip()[:240],
+                    title=title[:120],
+                    summary=summary[:240],
                     impact=str(item.get("impact") or "neutral"),
                     importance=self._safe_importance(item.get("importance"), index),
-                    source_name="PicoClaw 智能体",
-                    source_url=str(source_url),
+                    source_name=f"智能体来源 ({provider_label(agent_settings.provider)})",
+                    source_url=source_url,
+                    collection_channel="agent",
+                    evidence_source_name=original_source or None,
+                    source_quality="aggregated" if source_url else "unverified",
                     tags=self._safe_tags(tags),
                 )
             )

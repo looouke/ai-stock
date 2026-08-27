@@ -1,9 +1,10 @@
 (function () {
-  const API_BASE = "http://127.0.0.1:8100/api/admin";
+  const API_BASE = "http://127.0.0.1:8101/api/admin";
   let latestItems = [];
   let latestEvents = [];
   let latestAIContent = [];
   let latestTaskPrompts = [];
+  let latestStockMasters = [];
   let activeAdminView = "agent";
   let activeCalendarTab = "news";
 
@@ -16,10 +17,7 @@
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
-  const adminHeaders = () => ({
-    "Content-Type": "application/json",
-    "X-Admin-Token": $("#adminToken")?.value || "dev-admin"
-  });
+  const adminHeaders = () => ({ "Content-Type": "application/json" });
 
   const todayKey = () => {
     const now = new Date();
@@ -34,6 +32,8 @@
     member: { title: "会员服务", eyebrow: "Member Services", description: "配置会员可用的功能与服务入口。" },
     system: { title: "审核与功能", eyebrow: "Platform Rules", description: "查看自动审核规则与站点功能控制。" }
   };
+
+  adminViews.masters = { title: "大师点评", eyebrow: "Master Review", description: "管理前台可选的大师、对应 skill 和点评框架。" };
 
   function activateAdminView(view, updateHash = true) {
     const config = adminViews[view] || adminViews.agent;
@@ -65,7 +65,9 @@
         loadMarketChartSettings();
       }
     }
-    if (activeAdminView === "member") { loadMemberOperations(); loadMarketActivityHistory(); }
+    if (activeAdminView === "member") { loadMemberOperations(); loadMarketActivityHistory(); loadCardCodeOperations(); loadReferralOperations(); }
+    if (activeAdminView === "masters") loadStockMasters();
+    if (activeAdminView === "system") loadSiteNavigation();
     if (updateHash) history.replaceState(null, "", `#${activeAdminView}`);
   }
 
@@ -107,6 +109,7 @@
     const response = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers: { ...adminHeaders(), ...(options.headers || {}) },
+      credentials: "include",
       cache: "no-store"
     });
     if (!response.ok) {
@@ -126,7 +129,7 @@
   }
 
   function memberQuotaText(entitlements) {
-    return Object.entries(entitlements || {}).map(([key, item]) => `${memberFeatureLabel[key] || key} ${item.remaining_today}/${item.daily_limit}`).join(" ｜ ");
+    return Object.entries(entitlements || {}).map(([key, item]) => `${memberFeatureLabel[key] || key} ${item.unlimited ? "无限" : item.quota_type === "lifetime" ? `赠送剩余 ${item.remaining_today}` : `${item.remaining_today}/${item.daily_limit}`}`).join(" ｜ ");
   }
 
   function memberStatusLabel(status) {
@@ -195,6 +198,103 @@
     const rules = ["stock", "question", "screening"].map((feature) => ({ feature, enabled: Boolean(document.querySelector(`[data-member-rule-enabled="${feature}"]`)?.checked), cost: Number(document.querySelector(`[data-member-rule-cost="${feature}"]`)?.value || 0), units: Number(document.querySelector(`[data-member-rule-units="${feature}"]`)?.value || 0) }));
     try { await request("/members/exchange-rules", { method: "PUT", body: JSON.stringify({ rules }) }); await loadMemberOperations(); }
     catch (error) { alert(memberError(error)); }
+  }
+
+  function setCardCodeStatus(text) {
+    const node = $("#cardCodeAdminStatus");
+    if (node) node.textContent = text;
+  }
+
+  async function loadCardCodeOperations() {
+    const planHolder = $("#cardCodePlanSettings");
+    if (!planHolder) return;
+    try {
+      const [plans, batches, redemptions, inventory] = await Promise.all([
+        request("/membership/plans"), request("/membership/card-code-batches"), request("/membership/card-code-redemptions"), request("/membership/card-codes")
+      ]);
+      planHolder.innerHTML = (plans.plans || []).map((plan) => `<label><input type="checkbox" data-card-plan="${escapeHtml(plan.plan_id)}" ${plan.enabled ? "checked" : ""} />${escapeHtml(plan.display_name)} ${escapeHtml(plan.price_yuan)} 元 / ${escapeHtml(plan.duration_days)} 天</label>`).join("");
+      renderCardCodeBatches(batches.items || []);
+      renderCardCodeRedemptions(redemptions.items || []);
+      renderCardCodeInventory(inventory.items || []);
+      setCardCodeStatus("已读取");
+    } catch (error) { setCardCodeStatus(memberError(error)); }
+  }
+
+  function renderCardCodeBatches(items) {
+    const holder = $("#cardCodeBatchList");
+    if (!holder) return;
+    holder.innerHTML = items.map((item) => `<div><span><strong>${escapeHtml(item.display_name)} · ${escapeHtml(String(item.created_at || "").slice(0, 10))}</strong><small>总计 ${item.quantity}｜未用 ${item.active_count || 0}｜已核销 ${item.redeemed_count || 0}｜已作废 ${item.disabled_count || 0}</small></span>${item.exported_at ? "<small>CSV 已导出</small>" : `<button type="button" data-card-export="${escapeHtml(item.id)}">下载 CSV</button>`}</div>`).join("") || "<div><span>暂无卡密批次。</span></div>";
+    holder.querySelectorAll("[data-card-export]").forEach((button) => button.addEventListener("click", () => exportCardCodeBatch(button.dataset.cardExport)));
+  }
+
+  function renderCardCodeRedemptions(items) {
+    const holder = $("#cardCodeRedemptionList");
+    if (!holder) return;
+    holder.innerHTML = items.map((item) => `<div><span><strong>${escapeHtml(item.email)} · ${escapeHtml(item.display_name)}</strong><small>${escapeHtml(item.masked_code)}｜${escapeHtml(String(item.redeemed_at || "").slice(0, 16))}｜到期 ${escapeHtml(String(item.redeemed_expires_at || "").slice(0, 10))}</small></span></div>`).join("") || "<div><span>暂无核销记录。</span></div>";
+  }
+
+  function renderCardCodeInventory(items) {
+    const holder = $("#cardCodeInventoryList");
+    if (!holder) return;
+    holder.innerHTML = items.filter((item) => item.status === "active").map((item) => `<div><span><strong>${escapeHtml(item.masked_code)} · ${escapeHtml(item.plan_id)}</strong><small>批次 ${escapeHtml(String(item.batch_id).slice(0, 8))}｜失效 ${escapeHtml(String(item.expires_at || "").slice(0, 10))}</small></span><button type="button" data-card-disable="${escapeHtml(item.id)}">作废</button></div>`).join("") || "<div><span>暂无未使用卡密。</span></div>";
+    holder.querySelectorAll("[data-card-disable]").forEach((button) => button.addEventListener("click", async () => {
+      const reason = window.prompt("请输入作废原因：");
+      if (!reason?.trim()) return;
+      try { await request(`/membership/card-codes/${encodeURIComponent(button.dataset.cardDisable)}/disable`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) }); await loadCardCodeOperations(); }
+      catch (error) { alert(memberError(error)); }
+    }));
+  }
+
+  async function exportCardCodeBatch(batchId) {
+    try {
+      const response = await fetch(`${API_BASE}/membership/card-code-batches/${encodeURIComponent(batchId)}/export`, { credentials: "include", cache: "no-store" });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || "导出失败");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url; link.download = `card-codes-${String(batchId).slice(0, 8)}.csv`; link.click();
+      URL.revokeObjectURL(url);
+      await loadCardCodeOperations();
+    } catch (error) { alert(memberError(error)); }
+  }
+
+  async function createCardCodeBatch() {
+    const button = $("#createCardCodeBatch");
+    const planId = $("#cardCodePlanSelect")?.value || "monthly";
+    const quantity = Number($("#cardCodeQuantity")?.value || 0);
+    const note = $("#cardCodeBatchNote")?.value.trim() || "";
+    button.disabled = true; setCardCodeStatus("正在生成");
+    try {
+      const batch = await request("/membership/card-code-batches", { method: "POST", body: JSON.stringify({ plan_id: planId, quantity, note }) });
+      await exportCardCodeBatch(batch.id);
+      setCardCodeStatus("已生成并下载");
+    } catch (error) { setCardCodeStatus(memberError(error)); }
+    finally { button.disabled = false; }
+  }
+
+  async function saveCardCodePlans() {
+    const plans = ["monthly", "quarterly", "yearly"].map((planId) => ({ plan_id: planId, enabled: Boolean(document.querySelector(`[data-card-plan="${planId}"]`)?.checked) }));
+    try { await request("/membership/plans", { method: "PUT", body: JSON.stringify({ plans }) }); setCardCodeStatus("套餐设置已保存"); }
+    catch (error) { setCardCodeStatus(memberError(error)); }
+  }
+
+  async function searchCardCodeRedemptions() {
+    const holder = $("#cardCodeRedemptionList");
+    try { const data = await request(`/membership/card-code-redemptions?query=${encodeURIComponent($("#cardCodeRedemptionSearch")?.value.trim() || "")}`); renderCardCodeRedemptions(data.items || []); }
+    catch (error) { if (holder) holder.textContent = memberError(error); }
+  }
+
+  async function loadReferralOperations() {
+    const holder = $("#referralAdminList");
+    const status = $("#referralAdminStatus");
+    if (!holder) return;
+    try {
+      const query = encodeURIComponent($("#referralSearch")?.value.trim() || "");
+      const data = await request(`/members/referrals?query=${query}`);
+      holder.innerHTML = (data.items || []).map((item) => `<div><span><strong>${escapeHtml(item.referrer_email)} 邀请 ${escapeHtml(item.referred_email)}</strong><small>${escapeHtml(item.referral_code)}｜邀请人 +${escapeHtml(item.referrer_points)}｜新会员 +${escapeHtml(item.referred_points)}｜${escapeHtml(String(item.created_at || "").slice(0, 16))}</small></span><small>${escapeHtml(item.status || "awarded")}</small></div>`).join("") || "<div><span>暂无邀请注册记录。</span></div>";
+      if (status) status.textContent = "已读取";
+    } catch (error) {
+      if (status) status.textContent = memberError(error);
+    }
   }
 
   function selectedIds() {
@@ -420,6 +520,9 @@
   function displayCalendarSource(sourceName) {
     const source = String(sourceName || "").trim();
     const normalized = source.toLowerCase().replace(/_/g, "-");
+    if (!source || normalized.includes("picoclaw") || normalized.includes("openclaw") || normalized === "agent" || normalized.startsWith("agent ") || normalized.endsWith("-search")) {
+      return "智能体来源";
+    }
     const agentInternalSources = new Set([
       "agent",
       "agent 智能体补充",
@@ -437,10 +540,10 @@
       "openclaw"
     ]);
     if (!source || agentInternalSources.has(normalized) || normalized.includes("picoclaw") || normalized.startsWith("agent ")) {
-      return "PicoClaw 智能体";
+      return "智能体来源";
     }
     if (normalized.endsWith("-search") && !["tavily-search", "baidu-ai-search"].includes(normalized)) {
-      return "PicoClaw 智能体";
+      return "智能体来源";
     }
     return source;
   }
@@ -576,6 +679,24 @@
   function readAgentSettingsForm() {
     return {
       enabled: Boolean($("#agentEnabled")?.checked),
+      provider: $("#agentProvider")?.value || "http_task",
+      protocol: $("#agentProtocol")?.value || "json_http",
+      endpoint: $("#agentEndpoint")?.value.trim() || "",
+      command: $("#agentCommand")?.value.trim() || "",
+      model: $("#agentModel")?.value.trim() || "",
+      api_key: $("#agentApiKey")?.value.trim() || "",
+      timeout_seconds: numberValue("#agentTimeout", 90),
+      calendar_collect_task: $("#agentCalendarCollectTask")?.value.trim() || "calendar_news_collect",
+      calendar_summary_task: $("#agentCalendarSummaryTask")?.value.trim() || "calendar_summary_generate",
+      market_analysis_task: $("#agentMarketTask")?.value.trim() || "market_analysis",
+      stock_analysis_task: $("#agentStockTask")?.value.trim() || "stock_research_generate",
+      question_answer_task: $("#agentQuestionTask")?.value.trim() || "financial_question_answer",
+      stock_screening_task: $("#agentScreeningTask")?.value.trim() || "stock_screening"
+    };
+
+    // Legacy settings form retained below for source compatibility.
+    return {
+      enabled: Boolean($("#agentEnabled")?.checked),
       provider: $("#agentProvider")?.value || "openclaw",
       endpoint: $("#agentEndpoint")?.value.trim() || "",
       api_key: $("#agentApiKey")?.value.trim() || "",
@@ -583,13 +704,16 @@
       calendar_collect_task: $("#agentCalendarCollectTask")?.value.trim() || "calendar_news_collect",
       calendar_summary_task: $("#agentCalendarSummaryTask")?.value.trim() || "calendar_summary_generate",
       market_analysis_task: $("#agentMarketTask")?.value.trim() || "market_analysis",
-      stock_analysis_task: $("#agentStockTask")?.value.trim() || "stock_analysis_report",
+      stock_analysis_task: $("#agentStockTask")?.value.trim() || "stock_research_generate",
       question_answer_task: $("#agentQuestionTask")?.value.trim() || "financial_question_answer",
       stock_screening_task: $("#agentScreeningTask")?.value.trim() || "stock_screening"
     };
   }
 
   function renderAgentSettings(settings) {
+    if ($("#agentProtocol")) $("#agentProtocol").value = settings.protocol || "json_http";
+    if ($("#agentCommand")) $("#agentCommand").value = settings.command || "";
+    if ($("#agentModel")) $("#agentModel").value = settings.model || "";
     if ($("#agentEnabled")) $("#agentEnabled").checked = Boolean(settings.enabled);
     if ($("#agentProvider")) $("#agentProvider").value = settings.provider || "openclaw";
     if ($("#agentEndpoint")) $("#agentEndpoint").value = settings.endpoint || "";
@@ -598,20 +722,41 @@
     if ($("#agentCalendarCollectTask")) $("#agentCalendarCollectTask").value = settings.calendar_collect_task || "calendar_news_collect";
     if ($("#agentCalendarSummaryTask")) $("#agentCalendarSummaryTask").value = settings.calendar_summary_task || "calendar_summary_generate";
     if ($("#agentMarketTask")) $("#agentMarketTask").value = settings.market_analysis_task || "market_analysis";
-    if ($("#agentStockTask")) $("#agentStockTask").value = settings.stock_analysis_task || "stock_analysis_report";
+    if ($("#agentStockTask")) $("#agentStockTask").value = settings.stock_analysis_task || "stock_research_generate";
     if ($("#agentQuestionTask")) $("#agentQuestionTask").value = settings.question_answer_task || "financial_question_answer";
     if ($("#agentScreeningTask")) $("#agentScreeningTask").value = settings.stock_screening_task || "stock_screening";
     updateAgentProviderHint();
   }
 
   function updateAgentProviderHint() {
+    const selected = $("#agentProvider")?.value || "http_task";
+    const endpointField = $("#agentEndpoint");
+    const hintField = $("#agentProviderHint");
+    const genericHints = {
+      http_task: ["http://127.0.0.1:8765/task", "通用 HTTP 任务接口：接收 task、input、instructions、tools 和 output_schema。现有 Bridge 可直接使用。"],
+      hermes_local: ["", "本机 Hermes：在 Command 填写 hermes 或完整命令路径。接口地址可留空。"],
+      picoclaw_gateway: ["ws://127.0.0.1:18790/pico", "PicoClaw Gateway：使用 WebSocket 协议，需确保 Gateway 已启用对应通道。"],
+      openai_compatible: ["https://host/v1/chat/completions", "OpenAI 兼容接口：填写 Chat Completions 地址、API Key，必要时填写模型名称。"],
+      mock: ["", "本地演示模式：不访问外部智能体，仅用于界面和流程验证。"]
+    };
+    const generic = genericHints[selected] || genericHints.http_task;
+    if (endpointField) endpointField.placeholder = generic[0];
+    if (hintField) hintField.textContent = generic[1];
+    const protocol = $("#agentProtocol");
+    const protocolByProvider = {
+      http_task: "json_http", hermes_local: "command", picoclaw_gateway: "websocket",
+      openai_compatible: "openai_chat", mock: "local"
+    };
+    if (protocol && protocolByProvider[selected]) protocol.value = protocolByProvider[selected];
+    return;
+
     const provider = $("#agentProvider")?.value || "openclaw";
     const endpoint = $("#agentEndpoint");
     const hint = $("#agentProviderHint");
     const hints = {
       picoclaw_bridge: {
         placeholder: "http://你的机器:8765/task",
-        text: "PicoClaw API Bridge 走 HTTP POST /task，推荐用于网站后台对接；API Key 填 Bridge 的 Bearer token。"
+        text: "HTTP Task API 使用 HTTP POST /task，适用于通用智能体任务服务。"
       },
       picoclaw: {
         placeholder: "ws://你的机器:18790/pico",
@@ -696,8 +841,8 @@
             <input data-task-field="task_name" type="text" value="${escapeHtml(item.task_name || "")}" />
           </label>
           <label>
-            允许调用的 PicoClaw 技能
-            <input data-task-field="tools" type="text" value="${escapeHtml((item.tools || []).join(", "))}" placeholder="可留空，或填写 baidu-search, announcement-search" />
+            允许调用的智能体技能/工具
+            <input data-task-field="tools" type="text" value="${escapeHtml((item.tools || []).join(", "))}" placeholder="建议优先使用；可留空，由智能体自行选择" />
           </label>
           <label>
             输出用途
@@ -764,6 +909,102 @@
     }
   }
 
+  function setStockMastersStatus(text) {
+    const node = $("#stockMastersStatus");
+    if (node) node.textContent = text;
+  }
+
+  function stockMasterCard(item = {}, isNew = false) {
+    const masterId = String(item.master_id || "");
+    return `
+      <article class="stock-master-card" data-stock-master-index="${escapeHtml(masterId)}" data-new-master="${isNew ? "true" : "false"}">
+        <div class="stock-master-card-head">
+          <div><strong>${escapeHtml(item.display_name || "新增大师")}</strong><span>${escapeHtml(masterId || "待填写 master_id")}</span></div>
+          <label class="check-row"><input data-master-field="enabled" type="checkbox" ${item.enabled === false ? "" : "checked"} /> 启用前台选择</label>
+        </div>
+        <div class="admin-settings-grid compact-grid">
+          <label>大师 ID<input data-master-field="master_id" type="text" value="${escapeHtml(masterId)}" placeholder="例如 buffett" ${isNew ? "" : "readonly"} /></label>
+          <label>skill 名称<input data-master-field="skill_name" type="text" value="${escapeHtml(item.skill_name || "")}" placeholder="例如 buffett" /></label>
+          <label>显示名称<input data-master-field="display_name" type="text" value="${escapeHtml(item.display_name || "")}" placeholder="例如 巴菲特" /></label>
+          <label>排序<input data-master-field="sort_order" type="number" value="${Number(item.sort_order || 0)}" /></label>
+        </div>
+        <label>投资框架简介<input data-master-field="description" type="text" value="${escapeHtml(item.description || "")}" placeholder="简要说明该大师的分析视角" /></label>
+        <label>点评 Prompt / instructions<textarea data-master-field="prompt_profile" placeholder="可选：补充点评重点、表达风格和研究边界">${escapeHtml(item.prompt_profile || "")}</textarea></label>
+        ${isNew ? "" : `<div class="admin-actions"><button type="button" class="danger-button" data-master-disable="${escapeHtml(masterId)}">停用该大师</button></div>`}
+      </article>`;
+  }
+
+  function renderStockMasters(items) {
+    const holder = $("#stockMastersList");
+    if (!holder) return;
+    latestStockMasters = Array.isArray(items) ? items : [];
+    holder.innerHTML = latestStockMasters.length ? latestStockMasters.map((item) => stockMasterCard(item)).join("") : '<div class="loading-line">暂无大师配置，请新增。</div>';
+  }
+
+  async function loadStockMasters() {
+    if (!$("#stockMastersSettings")) return;
+    setStockMastersStatus("读取中");
+    try {
+      const data = await request("/stock-masters");
+      renderStockMasters(data.masters || []);
+      setStockMastersStatus(`${(data.masters || []).length} 位大师`);
+    } catch (error) {
+      setStockMastersStatus("读取失败");
+      const holder = $("#stockMastersList");
+      if (holder) holder.innerHTML = `<div class="loading-line">${escapeHtml(memberError(error))}</div>`;
+    }
+  }
+
+  function readStockMasterCards() {
+    return Array.from(document.querySelectorAll("[data-stock-master-index]")).map((card) => {
+      const field = (name) => card.querySelector(`[data-master-field="${name}"]`);
+      return {
+        master_id: field("master_id")?.value.trim() || "",
+        display_name: field("display_name")?.value.trim() || "",
+        skill_name: field("skill_name")?.value.trim() || "",
+        description: field("description")?.value.trim() || "",
+        prompt_profile: field("prompt_profile")?.value.trim() || "",
+        enabled: Boolean(field("enabled")?.checked),
+        sort_order: Number(field("sort_order")?.value || 0),
+        isNew: card.dataset.newMaster === "true"
+      };
+    });
+  }
+
+  async function saveStockMasters() {
+    const cards = readStockMasterCards();
+    if (!cards.length) return;
+    const invalid = cards.find((item) => !/^[a-z0-9_-]+$/.test(item.master_id) || !item.display_name || !item.skill_name);
+    if (invalid) {
+      setStockMastersStatus("请填写有效 ID、显示名称和 skill");
+      return;
+    }
+    setStockMastersStatus("保存中");
+    try {
+      for (const item of cards) {
+        const path = item.isNew ? "/stock-masters" : `/stock-masters/${encodeURIComponent(item.master_id)}`;
+        const payload = { ...item };
+        delete payload.isNew;
+        await request(path, { method: item.isNew ? "POST" : "PUT", body: JSON.stringify(payload) });
+      }
+      await loadStockMasters();
+      setStockMastersStatus("已保存");
+    } catch (error) {
+      setStockMastersStatus(`保存失败：${memberError(error)}`);
+    }
+  }
+
+  async function disableStockMaster(masterId) {
+    if (!masterId || !window.confirm("停用后前台将不能新建该大师点评，历史点评仍保留。确定继续吗？")) return;
+    setStockMastersStatus("停用中");
+    try {
+      await request(`/stock-masters/${encodeURIComponent(masterId)}`, { method: "DELETE" });
+      await loadStockMasters();
+    } catch (error) {
+      setStockMastersStatus(`停用失败：${memberError(error)}`);
+    }
+  }
+
   function renderSourceOptions(items) {
     const select = $("#adminCalendarSourceFilter");
     if (!select) return;
@@ -771,7 +1012,7 @@
     const sources = Array.from(new Set([
       "Tavily 新闻搜索",
       "百度 AI 搜索",
-      "PicoClaw 智能体",
+      "智能体来源",
       ...items.map((item) => displayCalendarSource(item.source_name)).filter(Boolean)
     ]));
     select.innerHTML = '<option value="">全部来源</option>' + sources.map((source) => (
@@ -783,6 +1024,9 @@
   function displayReviewItemSource(item) {
     if (item?.item_kind === "event") {
       return "日历事件";
+    }
+    if (item?.collection_channel === "agent") {
+      return "智能体补充源";
     }
     return displayCalendarSource(item?.source_name);
   }
@@ -808,6 +1052,8 @@
         </div>
         <div class="admin-news-meta">
           <strong>${escapeHtml(displayReviewItemSource(item))}</strong>
+          ${item.collection_channel ? `<span>采集通道：${escapeHtml(item.collection_channel === "agent" ? "智能体补充源" : item.collection_channel)}</span>` : ""}
+          ${item.evidence_source_name ? `<span>证据来源：${escapeHtml(item.evidence_source_name)}</span>` : ""}
           <span class="admin-status ${escapeHtml(item.status)}">${escapeHtml(statusLabel[item.status] || item.status)}</span>
           <span>${escapeHtml(sourceQualityLabel(item.source_quality))}</span>
           <span>${escapeHtml(item.date)} ${escapeHtml(item.time)}</span>
@@ -1059,11 +1305,13 @@
         const completed = item.status === "completed";
         const note = item.error || (completed ? "报告已生成，可查看" : item.status === "running" ? "智能体分析中" : item.status === "queued" ? "等待分析" : "--");
         const retryAction = ["needs_review", "failed"].includes(item.status) ? `<button type="button" data-stock-job-retry="${escapeHtml(item.job_id)}">重试</button>` : "";
-        return `<tr><td><strong>${escapeHtml(item.stock_name || item.stock_code || "--")}</strong><small>${escapeHtml(item.stock_code || "--")}</small></td><td>${escapeHtml(item.user || "--")}</td><td><span class="stock-job-status stock-job-status-${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || item.status || "--")}</span></td><td><time>${escapeHtml(String(item.created_at || "--").replace("T", " ").slice(0, 16))}</time></td><td><time>${escapeHtml(String(item.updated_at || "--").replace("T", " ").slice(0, 16))}</time></td><td class="stock-job-error" title="${escapeHtml(note)}">${escapeHtml(note)}</td><td><div class="stock-job-actions"><button type="button" data-stock-job-detail="${escapeHtml(item.job_id)}">查看</button>${retryAction}<button class="stock-job-delete" type="button" data-stock-job-delete="${escapeHtml(item.job_id)}">删除</button></div></td></tr>`;
-      }).join("") || '<tr><td colspan="7" class="stock-job-empty">暂无符合条件的个股请求。</td></tr>';
+        const dataStatus = `${item.data_source || "--"}${item.a_data_fallback_enabled ? " + a-stock-data" : ""}`;
+        const progressText = item.progress ? `${item.progress.percent ?? 0}% ${item.progress.message || item.progress.stage || "处理中"}` : "";
+        const personalStatus = item.personalization_status === "completed" ? "复评完成" : item.personalization_status === "queued" || item.personalization_status === "running" ? "复评处理中" : "基础报告";
+        return `<tr><td><strong>${escapeHtml(item.stock_name || item.stock_code || "--")}</strong><small>${escapeHtml(item.stock_code || "--")}</small></td><td>${escapeHtml(item.user || "--")}</td><td><span class="stock-job-status stock-job-status-${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || item.status || "--")}</span></td><td>${escapeHtml(dataStatus)}<small>${escapeHtml(personalStatus)}</small>${progressText ? `<small class="stock-job-progress-text">${escapeHtml(progressText)}</small>` : ""}</td><td><time>${escapeHtml(String(item.created_at || "--").replace("T", " ").slice(0, 16))}</time></td><td><time>${escapeHtml(String(item.updated_at || "--").replace("T", " ").slice(0, 16))}</time></td><td class="stock-job-error" title="${escapeHtml(note)}">${escapeHtml(note)}</td><td><div class="stock-job-actions"><button type="button" data-stock-job-detail="${escapeHtml(item.job_id)}">查看</button>${retryAction}<button class="stock-job-delete" type="button" data-stock-job-delete="${escapeHtml(item.job_id)}">删除</button></div></td></tr>`;
+      }).join("") || '<tr><td colspan="8" class="stock-job-empty">暂无符合条件的个股请求。</td></tr>';
       if (badge) { const completedCount = items.filter((item) => item.status === "completed").length; badge.textContent = `共 ${data.count || 0} 条，已生成 ${completedCount} 条`; }
       list.querySelectorAll("[data-stock-job-detail]").forEach((button) => button.addEventListener("click", () => {
-        sessionStorage.setItem("admin-token", $("#adminToken")?.value || "dev-admin");
         window.open(`./admin-stock-report.html?job_id=${encodeURIComponent(button.dataset.stockJobDetail)}`, "_blank", "noopener");
       }));
       list.querySelectorAll("[data-stock-job-retry]").forEach((button) => button.addEventListener("click", async () => {
@@ -1113,6 +1361,9 @@
 
   function renderMarketChartSettings(settings) {
     if ($("#marketChartProvider")) $("#marketChartProvider").value = settings.provider || "eastmoney";
+    if ($("#stockResearchProvider")) $("#stockResearchProvider").value = settings.stock_research_provider || "tushare";
+    if ($("#stockMcpSource")) $("#stockMcpSource").value = settings.mcp_source || "investoday";
+    if ($("#stockADataFallbackEnabled")) $("#stockADataFallbackEnabled").checked = settings.stock_a_data_fallback_enabled !== false;
     if ($("#marketChartCacheSeconds")) $("#marketChartCacheSeconds").value = settings.cache_seconds || 300;
     if ($("#marketChartIntradayCacheSeconds")) $("#marketChartIntradayCacheSeconds").value = settings.intraday_cache_seconds || 60;
     if ($("#marketChartTushareToken")) $("#marketChartTushareToken").value = "";
@@ -1147,6 +1398,9 @@
         method: "PUT",
         body: JSON.stringify({
           provider: $("#marketChartProvider")?.value || "eastmoney",
+          stock_research_provider: $("#stockResearchProvider")?.value || "tushare",
+          mcp_source: $("#stockMcpSource")?.value || "investoday",
+          stock_a_data_fallback_enabled: $("#stockADataFallbackEnabled")?.checked !== false,
           cache_seconds: numberValue("#marketChartCacheSeconds", 300),
           intraday_cache_seconds: numberValue("#marketChartIntradayCacheSeconds", 60),
           tushare_token: $("#marketChartTushareToken")?.value.trim() || null,
@@ -1207,10 +1461,24 @@
   }
 
   async function collectNews() {
-    setStatus("采集中");
+    setStatus("智能体分析中，通常约 30-90 秒");
     const params = new URLSearchParams({ date: getDateValue() });
-    await request(`/calendar/collect?${params.toString()}`, { method: "POST" });
-    await loadItems();
+    try {
+      const data = await request(`/calendar/collect?${params.toString()}`, { method: "POST" });
+      // This view intentionally renders the response from this collection run.
+      // Historical filters must not hide newly collected agent evidence.
+      const sourceFilter = $("#adminCalendarSourceFilter");
+      const queryFilter = $("#adminCalendarQuery");
+      if (sourceFilter) sourceFilter.value = "";
+      if (queryFilter) queryFilter.value = "";
+      latestItems = data.items || [];
+      renderSourceOptions(latestItems);
+      renderItems(latestItems);
+      const diagnostics = (data.diagnostics || []).join("；");
+      setStatus(diagnostics || (data.count ? `本次采集 ${data.count} 条` : "未找到可展示新闻，请查看智能体诊断"));
+    } catch (error) {
+      setStatus("采集失败：" + String(error?.message || "智能体服务暂不可用"));
+    }
   }
 
   async function extractCalendarEvents() {
@@ -1319,6 +1587,36 @@
     if (button) button.disabled = !changed;
   }
 
+  function setSiteNavigationStatus(message) {
+    const node = $("#siteNavigationStatus");
+    if (node) node.textContent = message;
+  }
+
+  async function loadSiteNavigation() {
+    if (!$("#siteNavigationSettings")) return;
+    setSiteNavigationStatus("读取中");
+    try {
+      const data = await request("/site-navigation");
+      const input = $("#siteLogUrl");
+      if (input) input.value = data.log_url || "";
+      setSiteNavigationStatus(data.log_url ? "已配置" : "未配置");
+    } catch (error) {
+      setSiteNavigationStatus("读取失败");
+    }
+  }
+
+  async function saveSiteNavigation() {
+    setSiteNavigationStatus("保存中");
+    try {
+      const data = await request("/site-navigation", { method: "PUT", body: JSON.stringify({ log_url: $("#siteLogUrl")?.value.trim() || "" }) });
+      const input = $("#siteLogUrl");
+      if (input) input.value = data.log_url || "";
+      setSiteNavigationStatus(data.log_url ? "已保存" : "已隐藏");
+    } catch (error) {
+      setSiteNavigationStatus(error.message || "保存失败");
+    }
+  }
+
   function bindEvents() {
     ensureMarketSchedulerToggle();
     document.querySelectorAll("[data-admin-view]").forEach((button) => {
@@ -1370,6 +1668,18 @@
     $("#adminSaveTaskPrompts")?.addEventListener("click", saveTaskPrompts);
     $("#adminReloadTaskPrompts")?.addEventListener("click", loadTaskPrompts);
     $("#taskPromptFilter")?.addEventListener("change", () => renderTaskPrompts(latestTaskPrompts));
+    $("#addStockMaster")?.addEventListener("click", () => {
+      const holder = $("#stockMastersList");
+      if (holder) holder.insertAdjacentHTML("beforeend", stockMasterCard({}, true));
+    });
+    $("#saveStockMasters")?.addEventListener("click", saveStockMasters);
+    $("#reloadStockMasters")?.addEventListener("click", loadStockMasters);
+    $("#stockMastersList")?.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const masterId = target.dataset.masterDisable;
+      if (masterId) disableStockMaster(masterId);
+    });
     $("#agentProvider")?.addEventListener("change", updateAgentProviderHint);
     $("#adminGenerateAIContent")?.addEventListener("click", generateAIContent);
     $("#adminAutoReviewAIContent")?.addEventListener("click", autoReviewAIContent);
@@ -1382,6 +1692,8 @@
       if (target instanceof HTMLInputElement) setAIContentSelection(target.checked);
     });
     $("#adminReloadMarketScheduler")?.addEventListener("click", loadMarketSchedulerStatus);
+    $("#saveSiteNavigation")?.addEventListener("click", saveSiteNavigation);
+    $("#reloadSiteNavigation")?.addEventListener("click", loadSiteNavigation);
     $("#adminRefreshStockJobs")?.addEventListener("click", loadStockJobs);
     $("#adminSaveMarketChartSettings")?.addEventListener("click", saveMarketChartSettings);
     $("#adminReloadMarketChartSettings")?.addEventListener("click", loadMarketChartSettings);
@@ -1407,6 +1719,12 @@
     $("#memberStatusFilter")?.addEventListener("change", loadMemberOperations);
     $("#memberSearch")?.addEventListener("keydown", (event) => { if (event.key === "Enter") loadMemberOperations(); });
     $("#memberSaveRules")?.addEventListener("click", saveMemberRules);
+    $("#cardCodePlanSettings")?.addEventListener("change", saveCardCodePlans);
+    $("#createCardCodeBatch")?.addEventListener("click", createCardCodeBatch);
+    $("#searchCardCodeRedemptions")?.addEventListener("click", searchCardCodeRedemptions);
+    $("#cardCodeRedemptionSearch")?.addEventListener("keydown", (event) => { if (event.key === "Enter") searchCardCodeRedemptions(); });
+    $("#referralSearchButton")?.addEventListener("click", loadReferralOperations);
+    $("#referralSearch")?.addEventListener("keydown", (event) => { if (event.key === "Enter") loadReferralOperations(); });
     $("#adminRefreshMarketActivity")?.addEventListener("click", loadMarketActivityHistory);
     $("#adminStockJobStatusFilter")?.addEventListener("change", loadStockJobs);
     $("#adminCalendarEventStatusFilter")?.addEventListener("change", loadEvents);
@@ -1490,7 +1808,20 @@
     });
   }
 
-  document.addEventListener("DOMContentLoaded", () => {
+  async function ensureAdminSession() {
+    const response = await fetch(`${API_BASE}/session`, { credentials: "include", cache: "no-store" });
+    if (response.ok) {
+      document.querySelector(".admin-login-card")?.remove();
+      document.body.classList.remove("admin-pending");
+      return true;
+    }
+    const next = `${window.location.pathname.split("/").pop() || "admin.html"}${window.location.hash}`;
+    window.location.replace(`./admin-login.html?next=${encodeURIComponent(next)}`);
+    return false;
+  }
+
+  document.addEventListener("DOMContentLoaded", async () => {
+    if (!await ensureAdminSession()) return;
     const dateInput = $("#adminCalendarDate");
     if (dateInput && (!dateInput.value || dateInput.value === "2026-06-15")) {
       dateInput.value = todayKey();
