@@ -756,6 +756,7 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
 .stock-chart-tabs { display: inline-flex; gap: 2px; margin-top: 8px; border: 1px solid var(--line); border-radius: 5px; padding: 2px; }
 .stock-chart-tabs button { min-height: 26px; padding: 3px 9px; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font-size: 12px; }
 .stock-chart-tabs button.active { background: var(--teal); color: #fff; }
+.stock-indicator-tabs { margin-left: 8px; }
 .chart-status { color: var(--muted); font-size: 12px; text-align: right; }
 .stock-chart-canvas { display: block; width: 100%; height: 300px; margin-top: 12px; }
 .indicator-strip, .research-dimension-list, .data-module-status { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -823,6 +824,8 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
 .catalyst-item.watch { border-top: 3px solid #d59a32; }
 .stock-report-grid { grid-template-columns: minmax(0, 1fr); }
 .stock-report-grid .report-card { min-height: 0; padding: 17px 18px; border-left: 3px solid var(--teal); background: #f9fbfb; }
+.stock-report-grid .research-digest { padding: 24px; border-left-color: #b88b37; background: #fffdf7; }
+.stock-report-grid .research-digest .research-markdown { max-width: 980px; font-size: 15px; line-height: 1.85; }
 .stock-report-grid .report-card h3 { margin: 0 0 8px; color: #17333a; font-size: 16px; }
 .stock-report-grid .research-block header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .stock-report-grid .research-block header span { color: var(--muted); font-size: 12px; white-space: nowrap; }

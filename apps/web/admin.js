@@ -689,7 +689,7 @@
       calendar_collect_task: $("#agentCalendarCollectTask")?.value.trim() || "calendar_news_collect",
       calendar_summary_task: $("#agentCalendarSummaryTask")?.value.trim() || "calendar_summary_generate",
       market_analysis_task: $("#agentMarketTask")?.value.trim() || "market_analysis",
-      stock_analysis_task: $("#agentStockTask")?.value.trim() || "stock_research_generate",
+      stock_analysis_task: "stock_report_v2_generate",
       question_answer_task: $("#agentQuestionTask")?.value.trim() || "financial_question_answer",
       stock_screening_task: $("#agentScreeningTask")?.value.trim() || "stock_screening"
     };
@@ -704,7 +704,7 @@
       calendar_collect_task: $("#agentCalendarCollectTask")?.value.trim() || "calendar_news_collect",
       calendar_summary_task: $("#agentCalendarSummaryTask")?.value.trim() || "calendar_summary_generate",
       market_analysis_task: $("#agentMarketTask")?.value.trim() || "market_analysis",
-      stock_analysis_task: $("#agentStockTask")?.value.trim() || "stock_research_generate",
+      stock_analysis_task: "stock_report_v2_generate",
       question_answer_task: $("#agentQuestionTask")?.value.trim() || "financial_question_answer",
       stock_screening_task: $("#agentScreeningTask")?.value.trim() || "stock_screening"
     };
@@ -722,7 +722,7 @@
     if ($("#agentCalendarCollectTask")) $("#agentCalendarCollectTask").value = settings.calendar_collect_task || "calendar_news_collect";
     if ($("#agentCalendarSummaryTask")) $("#agentCalendarSummaryTask").value = settings.calendar_summary_task || "calendar_summary_generate";
     if ($("#agentMarketTask")) $("#agentMarketTask").value = settings.market_analysis_task || "market_analysis";
-    if ($("#agentStockTask")) $("#agentStockTask").value = settings.stock_analysis_task || "stock_research_generate";
+    if ($("#agentStockTask")) $("#agentStockTask").value = "stock_report_v2_generate";
     if ($("#agentQuestionTask")) $("#agentQuestionTask").value = settings.question_answer_task || "financial_question_answer";
     if ($("#agentScreeningTask")) $("#agentScreeningTask").value = settings.stock_screening_task || "stock_screening";
     updateAgentProviderHint();

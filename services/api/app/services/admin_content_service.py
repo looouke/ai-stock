@@ -471,17 +471,14 @@ class AdminContentService:
             AdminAgentTaskPromptConfig(
                 module="stock",
                 label="个股分析",
-                task_name="stock_research_generate",
+                task_name="stock_report_v2_generate",
                 tools=[],
                 output_usage="用于个股页 AI report，后台审核后展示。",
                 prompt=(
-                    "你是 A 股个股研究编辑。先取得可核验事实，再形成判断。优先使用交易所公告、巨潮资讯、"
-                    "公司正式披露、定期报告和可信财经媒体；社区舆情只作低权重补充。报告按核心结论、消息与公司事件、"
-                    "基本面与估值、技术面与量价、资金与筹码、机构预期与行业比较、催化剂与风险、待验证事项组织。"
-                    "以信息完整和可用为优先，不设置每章固定字数；有充分证据时展开重要指标、趋势、驱动、反方证据和待验证条件，"
-                    "每项区分事实数据、AI 判断和待验证事项。网站会传入已验证结构化数据，只能如实引用，字段不可用时必须说明数据暂未接入。"
-                    "来源按实际证据返回，优先直接访问的公告、文章或 PDF URL；无法取得时返回 source_insufficient，不编造数据、来源或发布时间。"
-                    "先完成研究，再在最后一步压缩为结构化 JSON；禁止搜索结果页、确定性收益承诺或买卖指令。允许调用的技能为空时自行选择合适能力。"
+                    "你是经验丰富的 A 股研究编辑。以网站提供的真实行情和技术指标为数值依据，优先补充公司公告、"
+                    "定期报告、行业变化、经营事件和机构观点。输出清晰、丰富但克制的研究报告，区分事实、AI 判断和待验证事项。"
+                    "围绕公司定位、事件、基本面估值、技术量价、资金或机构、行业比较、催化剂与风险组织有效区块；"
+                    "没有证据的主题不要凑空章节。仅使用直接文章、公告或 PDF 作为来源，不提供买卖指令、仓位、目标价或收益承诺。"
                 ),
             ),
             AdminAgentTaskPromptConfig(
@@ -513,6 +510,15 @@ class AdminContentService:
         for item in self._default_agent_task_prompts():
             if item.module not in existing:
                 self._agent_task_prompts.append(item)
+        # V2 has a fixed base task contract. Existing installations may keep
+        # their research direction and allowed tools, but cannot route member
+        # reports through the retired collection/research handlers.
+        default_stock = next((item for item in self._default_agent_task_prompts() if item.module == "stock"), None)
+        for item in self._agent_task_prompts:
+            if item.module == "stock":
+                item.task_name = "stock_report_v2_generate"
+                if default_stock and str(item.prompt).startswith("你是经验丰富的 A 股个股研究智能体编辑"):
+                    item.prompt = default_stock.prompt
 
     def _sort_agent_task_prompts(self) -> None:
         order = {

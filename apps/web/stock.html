@@ -89,7 +89,7 @@
 
         <div class="stock-workbench-row">
           <div class="chart-panel stock-chart-panel" aria-label="真实个股日 K 图">
-            <div class="chart-toolbar"><div><h3>技术走势</h3><div class="stock-chart-tabs" role="tablist" aria-label="个股行情周期"><button type="button" class="active" data-stock-chart-period="day">日 K</button><button type="button" data-stock-chart-period="intraday">分时</button></div></div><span id="stockChartStatus" class="chart-status">等待真实行情数据</span></div>
+            <div class="chart-toolbar"><div><h3>真实行情与技术走势</h3><div class="stock-chart-tabs" role="tablist" aria-label="个股行情周期"><button type="button" class="active" data-stock-chart-period="day">日 K</button><button type="button" data-stock-chart-period="intraday">分时</button></div><div class="stock-chart-tabs stock-indicator-tabs" role="tablist" aria-label="技术指标"><button type="button" class="active" data-stock-chart-indicator="macd">MACD</button><button type="button" data-stock-chart-indicator="rsi">RSI</button><button type="button" data-stock-chart-indicator="kdj">KDJ</button></div></div><span id="stockChartStatus" class="chart-status">等待真实行情数据</span></div>
             <canvas id="stockChartCanvas" class="stock-chart-canvas" width="760" height="300"></canvas>
             <div class="indicator-strip"><span id="stockMaText">MA：--</span><span id="stockMacdText">MACD：--</span><span id="stockRsiText">RSI：--</span><span id="stockKdjText">KDJ：--</span><span id="stockBollText">BOLL：--</span></div>
           </div>
@@ -181,7 +181,7 @@
       </form>
     </dialog>
 
-    <script src="./app.js?v=20260827-evidence-recovery-1"></script>
+    <script src="./app.js?v=20260828-stock-digest-1"></script>
   </body>
 </html>
 

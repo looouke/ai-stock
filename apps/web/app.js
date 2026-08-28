@@ -598,6 +598,7 @@
   let activeStockChartPeriod = "day";
   let activeStockCode = "";
   let activeStockTechnical = null;
+  let activeStockChartIndicator = "macd";
 
   function formatStockNumber(value, suffix = "") {
     const number = Number(value);
@@ -640,7 +641,7 @@
     if (status) status.textContent = `${technical.data_as_of || "--"}｜${technical.provider || "公开行情"}｜日 K`;
     const priceValues = candles.flatMap((item) => [Number(item.high), Number(item.low)]).filter(Number.isFinite);
     const min = Math.min(...priceValues); const max = Math.max(...priceValues); const range = max - min || 1;
-    const left = 44; const right = 12; const top = 14; const bottom = 44; const chartWidth = width - left - right; const chartHeight = height - top - bottom;
+    const left = 44; const right = 12; const top = 14; const bottom = 82; const chartWidth = width - left - right; const chartHeight = height - top - bottom;
     context.strokeStyle = "#e4eaeb"; context.lineWidth = 1;
     for (let index = 0; index < 4; index += 1) { const y = top + chartHeight * index / 3; context.beginPath(); context.moveTo(left, y); context.lineTo(width - right, y); context.stroke(); }
     const xFor = (index) => left + (index + 0.5) * chartWidth / candles.length;
@@ -652,6 +653,9 @@
       context.strokeStyle = color; context.fillStyle = color; context.beginPath(); context.moveTo(x, yFor(high)); context.lineTo(x, yFor(low)); context.stroke();
       const y = yFor(Math.max(open, close)); const bodyHeight = Math.max(1, Math.abs(yFor(open) - yFor(close))); context.fillRect(x - bodyWidth / 2, y, bodyWidth, bodyHeight);
     });
+    const maxVolume = Math.max(...candles.map((item) => Number(item.volume || 0)), 1);
+    const volumeTop = top + chartHeight + 10; const volumeHeight = 22;
+    candles.forEach((item, index) => { const x = xFor(index); const up = Number(item.close) >= Number(item.open); const bar = Number(item.volume || 0) / maxVolume * volumeHeight; context.fillStyle = up ? "rgba(212,89,89,.48)" : "rgba(39,148,135,.48)"; context.fillRect(x - bodyWidth / 2, volumeTop + volumeHeight - bar, bodyWidth, bar); });
     const ma = technical.ma || {};
     [["5", "#189a8d"], ["10", "#d18d27"], ["20", "#516faa"]].forEach(([period, color]) => {
       const points = candles.map((item, index) => {
@@ -670,6 +674,8 @@
     const kdjText = document.getElementById("stockKdjText"); const bollText = document.getElementById("stockBollText");
     if (kdjText) kdjText.textContent = `KDJ ${technical.kdj?.k ?? "--"}/${technical.kdj?.d ?? "--"}/${technical.kdj?.j ?? "--"}`;
     if (bollText) bollText.textContent = `BOLL ${technical.boll?.lower ?? "--"} - ${technical.boll?.upper ?? "--"}；支撑 ${technical.support ?? "--"} / 压力 ${technical.resistance ?? "--"}`;
+    const indicator = activeStockChartIndicator === "rsi" ? `RSI6 ${technical.rsi?.rsi6 ?? "--"} / RSI12 ${technical.rsi?.rsi12 ?? "--"}` : activeStockChartIndicator === "kdj" ? `KDJ K ${technical.kdj?.k ?? "--"} D ${technical.kdj?.d ?? "--"} J ${technical.kdj?.j ?? "--"}` : `MACD DIF ${technical.macd?.dif ?? "--"} DEA ${technical.macd?.dea ?? "--"} 柱 ${technical.macd?.histogram ?? "--"}`;
+    context.fillStyle = "#52606b"; context.font = "11px sans-serif"; context.fillText(`${activeStockChartIndicator.toUpperCase()}｜${indicator}`, left, height - 8);
     const interpretation = document.getElementById("stockTechnicalInterpretation");
     if (interpretation) interpretation.textContent = buildTechnicalInterpretation(technical);
   }
@@ -677,13 +683,24 @@
   function buildTechnicalInterpretation(technical) {
     if (!technical?.available) return "技术指标数据暂未接入。";
     const ma = technical.ma || {}, macd = technical.macd || {}, kdj = technical.kdj || {}, rsi = technical.rsi || {}, boll = technical.boll || {};
-    const maText = Number(ma["5"]) > Number(ma["10"]) && Number(ma["10"]) > Number(ma["20"]) ? "MA5/10/20 多头排列" : Number(ma["5"]) < Number(ma["10"]) && Number(ma["10"]) < Number(ma["20"]) ? "MA5/10/20 空头排列" : "均线交错";
-    const macdText = Number(macd.dif) > Number(macd.dea) ? "MACD 偏金叉" : Number(macd.dif) < Number(macd.dea) ? "MACD 偏死叉" : "MACD 接近交叉";
-    const kdjText = Number(kdj.k) > Number(kdj.d) ? "KDJ 偏金叉" : Number(kdj.k) < Number(kdj.d) ? "KDJ 偏死叉" : "KDJ 接近交叉";
-    const rsiValue = Number(rsi.rsi6);
-    const rsiText = Number.isFinite(rsiValue) ? (rsiValue >= 80 ? "RSI 偏高" : rsiValue <= 20 ? "RSI 偏低" : `RSI6 ${rsiValue.toFixed(1)}`) : "RSI 未返回";
-    const bollText = boll.middle != null ? `BOLL 中轨 ${formatStockNumber(boll.middle)}` : "BOLL 未返回";
-    return `${maText}；${macdText}，${kdjText}；${rsiText}，${bollText}。支撑 ${technical.support ?? "--"}，压力 ${technical.resistance ?? "--"}；仅作技术观察。`;
+    const number = (value) => Number(value);
+    const valid = (value) => Number.isFinite(number(value));
+    const price = technical.last_price ?? technical.close ?? null;
+    let score = 0;
+    const parts = [];
+    if (valid(ma["5"]) && valid(ma["10"]) && valid(ma["20"])) {
+      if (number(ma["5"]) > number(ma["10"]) && number(ma["10"]) > number(ma["20"])) { score += 2; parts.push("MA5/10/20 多头排列"); }
+      else if (number(ma["5"]) < number(ma["10"]) && number(ma["10"]) < number(ma["20"])) { score -= 2; parts.push("MA5/10/20 空头排列"); }
+      else parts.push("均线交错，趋势尚未一致");
+    }
+    if (valid(macd.dif) && valid(macd.dea)) { if (number(macd.dif) > number(macd.dea)) { score += 1; parts.push("MACD DIF 位于 DEA 上方，呈偏多头/金叉结构"); } else if (number(macd.dif) < number(macd.dea)) { score -= 1; parts.push("MACD DIF 位于 DEA 下方，呈偏空头/死叉结构"); } }
+    const hist = macd.histogram ?? macd.hist; if (valid(hist)) parts.push(number(hist) > 0 ? "MACD 柱值为正，动能偏强" : number(hist) < 0 ? "MACD 柱值为负，动能偏弱" : "MACD 柱值接近零轴");
+    if (valid(kdj.k) && valid(kdj.d)) { if (number(kdj.k) > number(kdj.d)) { score += 1; parts.push("KDJ K 位于 D 上方，短周期偏强"); } else if (number(kdj.k) < number(kdj.d)) { score -= 1; parts.push("KDJ K 位于 D 下方，短周期偏弱"); } }
+    const rsiValue = number(rsi.rsi6); if (Number.isFinite(rsiValue)) { if (rsiValue >= 80) { score -= 1; parts.push(`RSI6 ${rsiValue.toFixed(1)}，处于超买区，需防范回撤`); } else if (rsiValue <= 20) { score += 1; parts.push(`RSI6 ${rsiValue.toFixed(1)}，处于超卖区，关注止跌确认`); } else if (rsiValue >= 70) parts.push(`RSI6 ${rsiValue.toFixed(1)}，偏高`); else if (rsiValue <= 30) parts.push(`RSI6 ${rsiValue.toFixed(1)}，偏低`); }
+    const mid = boll.mid ?? boll.middle; if (valid(price) && valid(mid)) parts.push(number(price) > number(mid) ? "价格位于 BOLL 中轨上方" : "价格位于 BOLL 中轨下方");
+    const ratio = technical.volume_ratio_5 ?? technical.volume_ratio; if (valid(ratio)) parts.push(number(ratio) > 1.2 ? "量比放大" : number(ratio) < .8 ? "量比偏低，量能缩减" : "量比接近常态");
+    const view = score >= 2 ? "偏积极" : score <= -2 ? "偏谨慎" : "中性";
+    return `技术判断：${view}。${parts.join("；")}。支撑 ${technical.support ?? "--"}，压力 ${technical.resistance ?? "--"}；仅作技术观察。`;
   }
 
   function drawStockIntraday(chart) {
@@ -993,6 +1010,7 @@
     };
     const visibleBlocks = blocks.filter((block) => {
       if (!block || !(block.content || block.body)) return false;
+      if (report.technical?.available && /^(?:技术与量价|技术面与量价|技术面)$/.test(String(block.title || "").trim())) return false;
       const body = String(block.body || block.content || "");
       if (/搜索研究线索|<hermes_tool_evidence>|<untrusted_tool_result|sentimentscore|sentimentanalysis/i.test(`${block.title || ""} ${body}`)) return false;
       const fallbackPlaceholder = /(?:\u7b49\u5f85\u667a\u80fd\u4f53 MCP|\u516c\u53f8\u6982\u51b5\u5c06\u7531\u667a\u80fd\u4f53 MCP|\u5f53\u524d\u6ca1\u6709\u53ef\u76f4\u63a5\u5c55\u793a\u7684\u4e8b\u4ef6\u65f6\u95f4\u7ebf|\u673a\u6784\u8bc4\u7ea7\u3001\u4e00\u81f4\u9884\u671f\u548c\u76ee\u6807\u4ef7\u9700\u8981\u6388\u6743\u6570\u636e\u6e90|\u6682\u672a\u8fd4\u56de\u53ef\u6838\u9a8c\u5b57\u6bb5)/.test(body);
@@ -1003,12 +1021,24 @@
       // user-facing fallback focused on actual facts and useful limitations.
       return !(report.report_mode === "verified_data_fallback" && /等待智能体 MCP|机构评级、一致预期和目标价需要授权数据源|当前没有可直接展示的事件时间线/.test(body));
     });
+    const digest = report.research_digest && typeof report.research_digest === "object" ? report.research_digest : null;
+    const digestText = String(digest?.content || "").trim();
+    const normalizedDigest = digestText.replace(/\W/g, "").slice(0, 1200);
+    const researchBlocks = visibleBlocks.filter((block) => block.confidence !== "verified" && String(block.body || block.content || "").trim().length >= 120);
+    const digestDuplicatesBlock = visibleBlocks.some((block) => {
+      const body = String(block.body || block.content || "").replace(/\W/g, "");
+      return body.length >= 180 && (normalizedDigest.includes(body.slice(0, 180)) || body.includes(normalizedDigest.slice(0, 180)));
+    });
+    const showDigest = Boolean(digestText) && !digestDuplicatesBlock && (researchBlocks.length < 2 || report.report_mode === "partial");
     const sectionsHtml = visibleBlocks.map((block) => {
       const refs = Array.isArray(block.evidence_refs) ? block.evidence_refs.filter((item) => sourceNames.has(item)) : [];
       const confidence = { verified: "已核验数据", supported: "有来源研究", unverified: "待核验线索" }[block.confidence] || "研究内容";
       return `<article class="report-card research-block research-block-${escapeHtml(block.type || "narrative")}"><header><h3>${escapeHtml(block.title || "研究要点")}</h3><span>${escapeHtml(confidence)}</span></header>${contentHtml(block)}${itemGroupsHtml(block)}${refs.length ? `<footer><a href="#stockSourcesSection">依据：${escapeHtml(refs.join(" / "))}</a></footer>` : ""}</article>`;
     }).join("");
-    target.innerHTML = sectionsHtml || '<p class="muted-text">当前证据不足，暂无通过质量校验的研究区块。</p>';
+    const digestRefs = showDigest && Array.isArray(digest.evidence_refs) ? digest.evidence_refs.filter((item) => sourceNames.has(item)) : [];
+    const digestBadge = digest?.confidence === "partial" ? "部分恢复研究" : "AI 研究综述";
+    const digestHtml = showDigest ? `<article class="report-card research-block research-digest"><header><h3>${escapeHtml(digest.title || "研究综述")}</h3><span>${escapeHtml(digestBadge)}</span></header><div class="research-markdown"><p>${markdownHtml(digestText)}</p></div>${digestRefs.length ? `<footer><a href="#stockSourcesSection">依据：${escapeHtml(digestRefs.join(" / "))}</a></footer>` : ""}</article>` : "";
+    target.innerHTML = `${sectionsHtml}${digestHtml}` || '<p class="muted-text">当前证据不足，暂无通过质量校验的研究区块。</p>';
   }
 
   function renderStockCoreSummary(report) {
@@ -1529,6 +1559,7 @@
     const requested = new URLSearchParams(window.location.search).get("stock");
     if (requested) document.getElementById("stockCode").value = requested;
     document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.addEventListener("click", () => loadStockChart(button.dataset.stockChartPeriod || "day")));
+    document.querySelectorAll("[data-stock-chart-indicator]").forEach((button) => button.addEventListener("click", () => { activeStockChartIndicator = button.dataset.stockChartIndicator || "macd"; document.querySelectorAll("[data-stock-chart-indicator]").forEach((item) => item.classList.toggle("active", item === button)); if (activeStockChartPeriod === "day") drawStockChart(activeStockTechnical); }));
     await loadStockHistory();
     resumeStockTasks();
     document.addEventListener("visibilitychange", () => { if (!document.hidden) resumeStockTasks(); });

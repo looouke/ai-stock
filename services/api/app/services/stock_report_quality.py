@@ -197,6 +197,41 @@ def clean_sources(values: Any, stock_name: str, stock_code: str) -> list[dict[st
     return result[:12]
 
 
+def _clean_events(values: Any, stock_name: str, stock_code: str) -> list[dict[str, Any]]:
+    """Keep entity-scoped news titles intact while filtering non-report noise."""
+    if not isinstance(values, list):
+        return []
+    events, fingerprints = [], set()
+    for item in values[:40]:
+        if not isinstance(item, dict):
+            continue
+        title = _repair_text(item.get("title") or item.get("newsTitle") or item.get("announcementTitle"), 180)
+        summary = _soften_advice(_repair_text(item.get("summary") or item.get("abstract") or item.get("content"), 800))
+        combined = f"{title}\n{summary}".strip()
+        if not title or _bad_encoding(combined) or NOISE_RE.search(combined) or NOISE_TITLE_RE.fullmatch(title):
+            continue
+        # Related-news MCP responses are already scoped to the requested
+        # entity. Require market relevance, not a redundant company-name
+        # match, so concise headlines remain visible to the user.
+        if not ((stock_name and stock_name in combined) or (stock_code and stock_code in combined) or FINANCE_RE.search(combined)):
+            continue
+        fingerprint = re.sub(r"\W", "", title).lower()[:140]
+        if not fingerprint or fingerprint in fingerprints:
+            continue
+        fingerprints.add(fingerprint)
+        source_url = _direct_url(item.get("source_url") or item.get("url") or item.get("link"))
+        events.append({
+            "date": _repair_text(item.get("date") or item.get("published_at") or item.get("publishedAt") or "待定", 48),
+            "type": _repair_text(item.get("type") or "watch", 24) or "watch",
+            "title": title,
+            "summary": summary,
+            "source_name": _repair_text(item.get("source_name") or item.get("provider") or "公开来源", 80),
+            "source_url": source_url,
+            "confidence": _repair_text(item.get("confidence") or ("direct" if source_url else "unverified"), 24),
+        })
+    return events[:12]
+
+
 def _clean_blocks(raw: dict[str, Any], stock_name: str, stock_code: str) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     values = raw.get("blocks") or raw.get("report_blocks") or raw.get("sections") or []
     if isinstance(values, dict):
@@ -242,6 +277,38 @@ def _clean_blocks(raw: dict[str, Any], stock_name: str, stock_code: str) -> tupl
     return accepted[:10], rejected
 
 
+def _clean_research_digest(raw: dict[str, Any], stock_name: str, stock_code: str, source_titles: set[str]) -> tuple[dict[str, Any] | None, str | None]:
+    """Keep a long-form research recovery separate from the block layout."""
+    candidate = raw.get("research_digest")
+    if isinstance(candidate, str):
+        candidate = {"content": candidate}
+    if not isinstance(candidate, dict):
+        return None, None
+    content = candidate.get("content") or candidate.get("body") or candidate.get("markdown") or candidate.get("text")
+    if not isinstance(content, str):
+        return None, "研究综述不是可展示文本"
+    content = _soften_advice(_repair_text(content, 18000))
+    reason = _quality_reason(f"研究综述\n{content}", stock_name, stock_code)
+    if reason:
+        return None, reason
+    source = str(candidate.get("source") or "agent_final").strip()
+    if source not in {"agent_final", "dashboard_recovery", "evidence_recovery"}:
+        source = "agent_final"
+    confidence = str(candidate.get("confidence") or "supported").strip()
+    if confidence not in {"supported", "partial"}:
+        confidence = "supported"
+    refs = candidate.get("evidence_refs") or []
+    if not isinstance(refs, list):
+        refs = [refs]
+    return {
+        "title": _repair_text(candidate.get("title") or "研究综述", 80) or "研究综述",
+        "content": content,
+        "source": source,
+        "confidence": confidence,
+        "evidence_refs": [_repair_text(value, 180) for value in refs if _repair_text(value, 180) in source_titles][:8],
+    }, None
+
+
 def _number(value: Any) -> float | None:
     try:
         return float(value) if value not in (None, "") else None
@@ -272,23 +339,79 @@ def _technical_summary(data: dict[str, Any]) -> tuple[str, str]:
     technical = data.get("technical") or {}
     price = _number(market.get("last_price") or market.get("current_price") or market.get("last_close") or market.get("price"))
     ma = technical.get("ma") if isinstance(technical.get("ma"), dict) else {}
+    ma5 = _number(technical.get("ma5") or ma.get("5") or ma.get("ma5"))
+    ma10 = _number(technical.get("ma10") or ma.get("10") or ma.get("ma10"))
     ma20 = _number(technical.get("ma20") or ma.get("20") or ma.get("ma20"))
-    support = technical.get("support")
-    resistance = technical.get("resistance") or technical.get("pressure")
-    trend = "中性"
-    parts = []
+    support = _number(technical.get("support"))
+    resistance = _number(technical.get("resistance") or technical.get("pressure"))
+    score, parts = 0, []
     if price is not None and ma20 is not None:
-        trend = "偏积极" if price > ma20 else "偏谨慎"
+        score += 1 if price > ma20 else -1
         parts.append(f"现价位于MA20{'上方' if price > ma20 else '下方'}")
     elif price is not None:
         parts.append(f"现价为 {price:g}")
-    for key, label in (("macd", "MACD"), ("rsi", "RSI"), ("kdj", "KDJ"), ("boll", "BOLL")):
-        value = technical.get(key)
-        if value not in (None, "", {}, []):
-            parts.append(_indicator_text(label, value)[:120])
+    if None not in (ma5, ma10, ma20):
+        if ma5 > ma10 > ma20:
+            score += 2
+            parts.append("MA5/10/20 呈多头排列")
+        elif ma5 < ma10 < ma20:
+            score -= 2
+            parts.append("MA5/10/20 呈空头排列")
+        else:
+            parts.append("均线交错，趋势尚未形成一致方向")
+    macd = technical.get("macd") if isinstance(technical.get("macd"), dict) else {}
+    dif, dea = _number(macd.get("dif")), _number(macd.get("dea"))
+    histogram = _number(macd.get("histogram") if macd.get("histogram") is not None else macd.get("hist"))
+    if dif is not None and dea is not None:
+        if dif > dea:
+            score += 1
+            parts.append("MACD 的 DIF 位于 DEA 上方，当前为偏多头/金叉结构")
+        elif dif < dea:
+            score -= 1
+            parts.append("MACD 的 DIF 位于 DEA 下方，当前为偏空头/死叉结构")
+        else:
+            parts.append("MACD 两线接近，需观察后续交叉方向")
+        if histogram is not None:
+            parts.append(f"MACD 柱值{'为正，动能偏强' if histogram > 0 else '为负，动能偏弱' if histogram < 0 else '接近零轴'}")
+    kdj = technical.get("kdj") if isinstance(technical.get("kdj"), dict) else {}
+    k, d = _number(kdj.get("k")), _number(kdj.get("d"))
+    if k is not None and d is not None:
+        if k > d:
+            score += 1
+            parts.append("KDJ 的 K 位于 D 上方，短周期偏强")
+        elif k < d:
+            score -= 1
+            parts.append("KDJ 的 K 位于 D 下方，短周期偏弱")
+    rsi = technical.get("rsi") if isinstance(technical.get("rsi"), dict) else {}
+    rsi6 = _number(rsi.get("rsi6") if rsi.get("rsi6") is not None else rsi.get("rsi"))
+    if rsi6 is not None:
+        if rsi6 >= 80:
+            score -= 1
+            parts.append(f"RSI6 为 {rsi6:g}，处于超买区，需防范短线回撤")
+        elif rsi6 <= 20:
+            score += 1
+            parts.append(f"RSI6 为 {rsi6:g}，处于超卖区，关注是否出现止跌确认")
+        elif rsi6 >= 70:
+            parts.append(f"RSI6 为 {rsi6:g}，偏高但未进入极端区")
+        elif rsi6 <= 30:
+            parts.append(f"RSI6 为 {rsi6:g}，偏低，短线动能仍需修复")
+    boll = technical.get("boll") if isinstance(technical.get("boll"), dict) else {}
+    upper, mid, lower = _number(boll.get("upper")), _number(boll.get("mid") if boll.get("mid") is not None else boll.get("middle")), _number(boll.get("lower"))
+    if price is not None and any(value is not None for value in (upper, mid, lower)):
+        if upper is not None and price >= upper:
+            parts.append("价格接近或突破 BOLL 上轨，强势同时需留意波动放大")
+        elif lower is not None and price <= lower:
+            parts.append("价格接近或跌破 BOLL 下轨，弱势中关注能否收回通道")
+        elif mid is not None:
+            parts.append(f"价格位于 BOLL 中轨{'上方' if price > mid else '下方'}")
+    volume_ratio = _number(technical.get("volume_ratio_5") if technical.get("volume_ratio_5") is not None else technical.get("volume_ratio"))
+    if volume_ratio is not None:
+        parts.append("量比大于 1，量能较近 5 日均量活跃" if volume_ratio > 1.2 else "量比低于 1，量能偏弱或缩量" if volume_ratio < 0.8 else "量比接近 1，量能处于常态")
     if support not in (None, "") or resistance not in (None, ""):
         parts.append(f"支撑/压力参考 {support or '未返回'}/{resistance or '未返回'}")
-    return trend, "；".join(parts[:4]) or "技术指标证据不足，暂不形成方向性判断。"
+    trend = "偏积极" if score >= 2 else "偏谨慎" if score <= -2 else "中性"
+    judgment = f"技术判断：{trend}。"
+    return trend, judgment + ("；".join(parts[:8]) if parts else "技术指标证据不足，暂不形成方向性判断。")
 
 
 def _build_core_summary(raw: dict[str, Any], data: dict[str, Any], stock_name: str, stock_code: str, sources: list[dict[str, str]]) -> dict[str, Any]:
@@ -391,7 +514,8 @@ def _verified_module_blocks(data: dict[str, Any], stock_name: str) -> list[dict[
             if value not in (None, "", [], {}):
                 values.append(f"{label} {value}")
         if values:
-            blocks.append({"type": "metrics", "title": "技术与量价", "content": f"{stock_name}：" + "；".join(values), "confidence": "verified"})
+            _, interpretation = _technical_summary(data)
+            blocks.append({"type": "metrics", "title": "技术与量价", "content": f"{stock_name}：" + "；".join(values) + "。" + interpretation, "confidence": "verified"})
 
     fundamentals = data.get("fundamentals") if isinstance(data.get("fundamentals"), dict) else {}
     valuation = fundamentals.get("valuation") if isinstance(fundamentals.get("valuation"), dict) else (data.get("valuation") if isinstance(data.get("valuation"), dict) else {})
@@ -414,9 +538,32 @@ def _verified_module_blocks(data: dict[str, Any], stock_name: str) -> list[dict[
         if values:
             blocks.append({"type": "metrics", "title": "基本面与估值", "content": "；".join(values), "confidence": "verified"})
 
+    score_values = []
+    score = fundamentals.get("score") if isinstance(fundamentals.get("score"), dict) else {}
+    for key, label in (("financeScore", "财务评分"), ("financeScoreAvg", "财务评分行业均值"), ("industryScore", "行业评分"), ("industryScoreAvg", "行业评分行业均值")):
+        if score.get(key) not in (None, ""):
+            score_values.append(f"{label} {score[key]}")
+    profile_score = (data.get("company_profile") or {}).get("composite_score") if isinstance(data.get("company_profile"), dict) else None
+    if profile_score not in (None, ""):
+        score_values.insert(0, f"综合评分 {profile_score}")
+    if score_values:
+        blocks.append({"type": "metrics", "title": "研究评分与行业位置", "content": f"{stock_name}：" + "；".join(score_values) + "。评分为数据服务的相对研究指标，仅作信息参考。", "confidence": "verified"})
+
     profile = data.get("company_profile") if isinstance(data.get("company_profile"), dict) else {}
     if profile.get("available"):
-        values = [f"{label} {profile[key]}" for key, label in (("industry", "所属行业"), ("major_business", "主营业务"), ("market", "市场")) if profile.get(key) not in (None, "")]
+        field_map = (
+            ("公司介绍", "公司介绍"), ("company_intro", "公司介绍"),
+            ("主营业务", "主营业务"), ("major_business", "主营业务"),
+            ("核心产品", "核心产品"), ("products", "核心产品"),
+            ("industry", "所属行业"), ("所属行业", "所属行业"),
+            ("market", "市场"), ("董事长", "董事长"), ("法定代表人", "法定代表人"),
+        )
+        values, labels = [], set()
+        for key, label in field_map:
+            value = profile.get(key)
+            if value not in (None, "", [], {}) and label not in labels:
+                values.append(f"{label} {str(value)[:900]}")
+                labels.add(label)
         if values:
             blocks.append({"type": "narrative", "title": "公司概况", "content": f"{stock_name}：" + "；".join(values), "confidence": "verified"})
 
@@ -439,20 +586,32 @@ def publish_stock_report(raw_value: Any, verified_data: dict[str, Any], stock_na
     verified_sources = verified_data.get("sources") if isinstance(verified_data.get("sources"), list) else []
     sources = clean_sources(raw_sources + verified_sources, stock_name, stock_code)
     blocks, rejected = _clean_blocks(raw, stock_name, stock_code)
-    # One surviving block may be an intentionally narrow report or a test of
-    # the quality gate. Supplement only a clearly sparse multi-block report.
-    # The agent may return a placeholder-heavy block while the evidence pack
-    # still contains usable facts. Supplement those reports (and factual
-    # fallback reports), but leave a deliberately narrow, readable agent
-    # report unchanged. This keeps quality-gate tests and focused reports from
-    # being padded while preventing placeholders from hiding real data.
+    research_digest, digest_rejection = _clean_research_digest(raw, stock_name, stock_code, {item["title"] for item in sources})
+    # Agent prose and verified modules serve different purposes. A readable
+    # technical block must not suppress a separately verified F10 company
+    # profile, financial metrics, or institutional record on the private
+    # report's second publication pass.
     block_text = "\n".join(
         str(item.get("body") or item.get("content") or "")
         for item in blocks
         if isinstance(item, dict)
     )
+    verified_candidates = _verified_module_blocks(verified_data, stock_name)
+    existing_block_titles = {str(item.get("title") or "").strip() for item in blocks if isinstance(item, dict)}
+    missing_verified_module = any(
+        str(candidate.get("title") or "").strip() not in existing_block_titles
+        for candidate in verified_candidates
+    )
+    persisted_report = bool(
+        raw.get("report_mode")
+        or raw.get("agent_status")
+        or raw.get("agent_request_id")
+        or raw.get("data_provenance")
+        or raw.get("evidence_pack")
+    )
     needs_verified_supplement = (
         not blocks
+        or (persisted_report and missing_verified_module)
         or bool(PLACEHOLDER_RE.search(block_text))
         or str(raw.get("report_mode") or "") == "verified_data_fallback"
         # A timeout can leave several generic fallback sections while losing
@@ -461,8 +620,8 @@ def publish_stock_report(raw_value: Any, verified_data: dict[str, Any], stock_na
         or str(raw.get("agent_status") or "").lower().startswith("hermes_timeout")
     )
     if needs_verified_supplement and len(blocks) < 10:
-        existing_titles = {str(item.get("title") or "").strip() for item in blocks if isinstance(item, dict)}
-        for candidate in _verified_module_blocks(verified_data, stock_name):
+        existing_titles = existing_block_titles
+        for candidate in verified_candidates:
             cleaned = _clean_value(candidate["content"], stock_name, stock_code)
             if cleaned not in (None, "", [], {}):
                 candidate["content"] = cleaned
@@ -491,7 +650,12 @@ def publish_stock_report(raw_value: Any, verified_data: dict[str, Any], stock_na
                 else:
                     blocks.append(candidate)
                     existing_titles.add(candidate["title"])
-    events = _clean_value((raw.get("event_timeline") or []) + (verified_data.get("event_timeline") or []), stock_name, stock_code) or []
+    events = _clean_events((raw.get("event_timeline") or []) + (verified_data.get("event_timeline") or []), stock_name, stock_code)
+    if events:
+        # Events are rendered once in the dedicated timeline. The evidence
+        # recovery blocks otherwise repeat the same titles and summaries.
+        event_block_titles = re.compile(r"^(?:消息(?:与事件|、风险与待验证)|近期公告与行业事件|重要事件与观察节点)$")
+        blocks = [item for item in blocks if not event_block_titles.fullmatch(str(item.get("title") or "").strip())]
     catalysts = _clean_value(raw.get("catalysts") or [], stock_name, stock_code) or []
     risks = _clean_value(raw.get("risk_factors") or [], stock_name, stock_code) or []
     core = _build_core_summary(raw, {**verified_data, "event_timeline": events}, stock_name, stock_code, sources)
@@ -499,6 +663,8 @@ def publish_stock_report(raw_value: Any, verified_data: dict[str, Any], stock_na
     warnings = []
     if rejected:
         warnings.append(f"已拦截 {len(rejected)} 个不符合发布质量要求的区块")
+    if digest_rejection:
+        warnings.append("研究综述未通过发布质量校验")
     if not sources:
         warnings.append("未取得可直接访问的来源链接")
     source_coverage = "sufficient" if len(sources) >= 2 else "limited"
@@ -517,9 +683,11 @@ def publish_stock_report(raw_value: Any, verified_data: dict[str, Any], stock_na
         "risk_factors": risks[:8],
         "event_timeline": events[:12],
         "catalysts": catalysts[:10],
+        "chart_annotations": _clean_value(raw.get("chart_annotations") or [], stock_name, stock_code) or [],
+        "research_digest": research_digest,
         "sources": sources,
         "source_coverage": source_coverage,
-        "quality": {"score": score, "publishable": bool(blocks or verified_data), "rejected_blocks": rejected, "warnings": warnings},
+        "quality": {"score": score, "publishable": bool(blocks or verified_data), "rejected_blocks": rejected, "rejected_digest": digest_rejection, "warnings": warnings},
         "diagnostics": {
             "skills_requested": list(dict.fromkeys(skills_requested or [])),
             "skills_used": [],
@@ -537,11 +705,12 @@ def sanitize_public_stock_report(payload: dict[str, Any]) -> dict[str, Any]:
     stock_name = str(stock.get("stock_name") or "该股票")
     stock_code = str(stock.get("stock_code") or "")
     published = publish_stock_report(public, public, stock_name, stock_code)
-    for key in ("title", "summary", "core_summary", "blocks", "report_blocks", "sections", "risk_factors", "event_timeline", "catalysts", "sources", "source_coverage", "quality"):
+    for key in ("title", "summary", "core_summary", "blocks", "report_blocks", "sections", "risk_factors", "event_timeline", "catalysts", "sources", "source_coverage", "quality", "chart_annotations", "research_digest"):
         public[key] = published[key]
     # Rejection samples can contain the exact polluted text they describe.
     # Keep them in the administrator audit payload, not in member responses.
     public["quality"]["rejected_blocks"] = []
+    public["quality"].pop("rejected_digest", None)
     # Diagnostics are administrator-only even when old payloads happened to
     # store them alongside the report.
     public.pop("diagnostics", None)

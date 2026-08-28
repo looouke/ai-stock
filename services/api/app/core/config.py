@@ -27,7 +27,7 @@ class Settings:
     openclaw_endpoint: str | None = os.getenv("OPENCLAW_ENDPOINT")
     openclaw_api_key: str | None = os.getenv("OPENCLAW_API_KEY")
     openclaw_timeout_seconds: float = float(os.getenv("OPENCLAW_TIMEOUT_SECONDS", "90"))
-    openclaw_report_task: str = os.getenv("OPENCLAW_REPORT_TASK", "stock_research_generate")
+    openclaw_report_task: str = os.getenv("OPENCLAW_REPORT_TASK", "stock_report_v2_generate")
     openclaw_question_task: str = os.getenv("OPENCLAW_QUESTION_TASK", "financial_question_answer")
     openclaw_calendar_task: str = os.getenv("OPENCLAW_CALENDAR_TASK", "calendar_news_collect")
     openclaw_calendar_summary_task: str = os.getenv("OPENCLAW_CALENDAR_SUMMARY_TASK", "calendar_summary_generate")

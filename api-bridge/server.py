@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """
 API Bridge Server — zero-dependency JSON task router for picoclaw.
 Uses baidu-search + tencent-news + web tools for real results.
@@ -455,6 +455,40 @@ def recover_stock_report_text(text, stock_name, stock_code):
         "risk_factors": [],
         "status": "agent_recovered",
         "recovery_note": "智能体返回格式不完整，已从原始文本恢复可读章节，来源与字段仍需后台核验。",
+        "research_digest": {
+            "title": "研究综述",
+            "content": "\n\n".join(f"## {item['title']}\n{item['body']}" for item in sections[:12]),
+            "source": "dashboard_recovery",
+            "confidence": "partial",
+        },
+    }
+
+
+def extract_stock_research_digest(data, stock_name, stock_code, source="agent_final"):
+    """Preserve a final research memo without ever treating tool output as public prose."""
+    if not isinstance(data, dict):
+        return None
+    value = data.get("research_digest")
+    if isinstance(value, dict):
+        content = value.get("content") or value.get("body") or value.get("markdown") or value.get("text")
+    elif isinstance(value, str):
+        content = value
+    else:
+        content = next((data.get(key) for key in ("content", "analysis", "markdown", "report_text", "analysis_text", "answer", "text") if isinstance(data.get(key), str) and len(data.get(key).strip()) >= 160), "")
+    content = safe_text(content, 18000).strip()
+    if len(content) < 160:
+        return None
+    if re.search(r"<\s*(?:hermes_tool_evidence|untrusted_tool_result)|SKILL\.md|返回数据结构|retrieved_entities|/v1/rag-entity-retrieve|JSON\s*Schema|API\s*Bridge|registered\s+tasks|股票论坛|股吧|相关搜索", content, re.I | re.S):
+        return None
+    if stock_name not in content and stock_code not in content and not re.search(r"股价|营收|利润|估值|公告|行业|技术|风险|机构|资金", content, re.I):
+        return None
+    refs = value.get("evidence_refs") if isinstance(value, dict) else []
+    return {
+        "title": safe_text(value.get("title") if isinstance(value, dict) else "研究综述", 80) or "研究综述",
+        "content": content,
+        "source": source,
+        "confidence": "partial" if source != "agent_final" else "supported",
+        "evidence_refs": refs if isinstance(refs, list) else [],
     }
 
 
@@ -563,7 +597,20 @@ def build_stock_verified_fallback(verified_data, stock_name, stock_code):
         module = data.get(key) or {}
         if module.get("available"):
             if key == "company_profile":
-                body = f"所属行业 {shown(module.get('industry'))}；市场/交易所 {shown(module.get('market'))}/{shown(module.get('exchange'))}；主营业务 {shown(module.get('major_business'))}；数据提供方 {module.get('provider') or '结构化数据服务'}。"
+                profile_fields = (
+                    ("公司介绍", "公司介绍"), ("company_intro", "公司介绍"),
+                    ("主营业务", "主营业务"), ("major_business", "主营业务"),
+                    ("核心产品", "核心产品"), ("products", "核心产品"),
+                    ("industry", "所属行业"), ("所属行业", "所属行业"),
+                    ("market", "市场"), ("董事长", "董事长"), ("法定代表人", "法定代表人"),
+                )
+                shown_fields, used_labels = [], set()
+                for field, label in profile_fields:
+                    value = module.get(field)
+                    if value not in (None, "", [], {}) and label not in used_labels:
+                        shown_fields.append(f"{label} {safe_text(value, 900 if label in {'公司介绍', '主营业务', '核心产品'} else 180)}")
+                        used_labels.add(label)
+                body = "；".join(shown_fields) or f"数据提供方 {module.get('provider') or '结构化数据服务'}。"
             elif key == "fundamentals":
                 valuation = module.get("valuation") if isinstance(module.get("valuation"), dict) else {}
                 body = f"营收同比 {shown(module.get('revenue_yoy'))}%；利润同比 {shown(module.get('profit_yoy'))}%；毛利率 {shown(module.get('gross_margin'))}%；ROE {shown(module.get('roe'))}%；PE(TTM) {shown(valuation.get('pe_ttm'))}；PB {shown(valuation.get('pb'))}；PS {shown(valuation.get('ps_ttm'))}。"
@@ -885,6 +932,7 @@ def run_picoclaw_agent_json(
     safe_mode=False,
     reasoning=None,
     timeout_recovery_wait_seconds=12,
+    final_recovery_wait_seconds=None,
 ):
     """Call Hermes or a compatible PicoClaw/LLM command and extract strict JSON.
 
@@ -964,6 +1012,7 @@ def run_picoclaw_agent_json(
                     "budget=sys.argv[3];"
                     "fallback=pathlib.Path.home()/'.local/bin/hermes';"
                     "target.__setitem__(0,str(fallback)) if target[0]=='hermes' and not shutil.which('hermes') and fallback.exists() else None;"
+                    "os.environ.update({'LANG':'C.UTF-8','LC_ALL':'C.UTF-8','PYTHONIOENCODING':'utf-8'});"
                     "os.environ.update({'HERMES_MAX_ITERATIONS':budget} if budget else {});"
                     "os.execvp(target[0],target+sys.argv[4:]+['--oneshot',prompt])"
                 )
@@ -1039,9 +1088,14 @@ def run_picoclaw_agent_json(
             # Hermes may return from its CLI after scheduling tools while its
             # dashboard session continues to research. Wait for a terminal
             # assistant message rather than accepting the first progress note.
+            normal_wait = (
+                max(0, min(int(final_recovery_wait_seconds), 120))
+                if final_recovery_wait_seconds is not None
+                else min(240, max(45, timeout // 2))
+            )
             session_output = hermes_dashboard_final_text(
                 started_at,
-                wait_seconds=min(240, max(45, timeout // 2)),
+                wait_seconds=normal_wait,
                 include_tool_evidence=recover_tool_evidence,
             )
             if session_output:
@@ -1353,11 +1407,29 @@ def _stock_tool_payloads(raw_text):
         if not isinstance(outer, dict):
             continue
         payload = outer
-        nested = outer.get("result")
-        if isinstance(nested, str):
-            decoded = extract_json_object(nested)
-            if isinstance(decoded, dict) and decoded:
-                payload = decoded
+        # Some MCP servers return a human-readable ``result`` plus a complete
+        # machine-readable ``structuredContent`` envelope. Prefer the latter:
+        # the old code only looked for a top-level code/data pair and silently
+        # skipped TDX F10, financial statements and other structured tools.
+        structured = outer.get("structuredContent") if isinstance(outer, dict) else None
+        if isinstance(structured, dict) and structured.get("ok") is True:
+            transformed = ((structured.get("response") or {}).get("transformed") or {})
+            if isinstance(transformed, dict):
+                payload = {
+                    "code": 0,
+                    "data": {
+                        "entry": structured.get("entry") or "",
+                        "summary": transformed.get("summary") or "",
+                        "tables": transformed.get("tables") if isinstance(transformed.get("tables"), list) else [],
+                    },
+                }
+                tool_name = f"{tool_name}::{str(structured.get('entry') or '').lower()}"
+        else:
+            nested = outer.get("result") if isinstance(outer, dict) else None
+            if isinstance(nested, str):
+                decoded = extract_json_object(nested)
+                if isinstance(decoded, dict) and decoded:
+                    payload = decoded
         if payload.get("code") not in (None, 0, "0"):
             continue
         data = payload.get("data")
@@ -1365,6 +1437,93 @@ def _stock_tool_payloads(raw_text):
             continue
         recovered.append((tool_name, _repair_nested_text(data), repair_utf8_mojibake(payload.get("fieldDesc") or "")))
     return recovered
+
+
+def _tdx_table_rows(data, *names):
+    """Return rows from named TDX transformed tables without exposing tables wholesale."""
+    if not isinstance(data, dict):
+        return []
+    wanted = {str(name).lower() for name in names}
+    rows = []
+    for table in data.get("tables") or []:
+        if not isinstance(table, dict) or str(table.get("name") or "").lower() not in wanted:
+            continue
+        rows.extend(item for item in (table.get("rows") or []) if isinstance(item, dict))
+    return rows
+
+
+def _tdx_first(row, *keys):
+    return _first_value(row, *keys) if isinstance(row, dict) else None
+
+
+def _apply_tdx_facts(data, profile, fundamentals, valuation, stock_code, stock_name, source):
+    """Map TDX F10 transformed tables into the same public research contract."""
+    basic_rows = _tdx_table_rows(data, "basic_info", "basic_overview", "business_overview", "metadata")
+    highlights = _tdx_table_rows(data, "financial_highlights", "valuation_metrics")
+    statement_rows = _tdx_table_rows(data, "statements")
+    merged_basic = {}
+    for row in basic_rows:
+        merged_basic.update(row)
+    if merged_basic:
+        profile_fields = {
+            "available": True,
+            "provider": source,
+            "stock_code": stock_code,
+            "stock_name": _tdx_first(merged_basic, "证券名称", "公司名称") or stock_name,
+            "industry": _tdx_first(merged_basic, "通达信研究行业", "证监会行业", "二级行业") or profile.get("industry"),
+            "公司介绍": _tdx_first(merged_basic, "公司简介"),
+            "主营业务": _tdx_first(merged_basic, "主营业务"),
+            "核心产品": _tdx_first(merged_basic, "产品名称"),
+            "法定代表人": _tdx_first(merged_basic, "法人代表"),
+            "董事长": _tdx_first(merged_basic, "董事长"),
+            "公司网站": _tdx_first(merged_basic, "公司网站"),
+        }
+        profile.update({key: value for key, value in profile_fields.items() if value not in (None, "", [], {})})
+    merged_highlights = {}
+    for row in highlights:
+        merged_highlights.update(row)
+    latest_statement = statement_rows[0] if statement_rows else {}
+    facts = {
+        "revenue": _tdx_first(merged_highlights, "营业收入(元)") or _tdx_first(latest_statement, "营业总收入", "营业收入"),
+        "net_profit": _tdx_first(merged_highlights, "归母净利润(元)") or _tdx_first(latest_statement, "归属母公司净利润", "净利润"),
+        "revenue_yoy": _tdx_first(merged_highlights, "营业收入同比增长率(%)"),
+        "profit_yoy": _tdx_first(merged_highlights, "归母净利润同比增长率(%)"),
+        "gross_margin": _tdx_first(merged_highlights, "毛利率(%)"),
+        "roe": _tdx_first(merged_highlights, "加权净资产收益率(%)"),
+        "debt_to_assets": _tdx_first(merged_highlights, "资产负债率(%)"),
+        "eps": _tdx_first(merged_highlights, "每股收益(元)") or _tdx_first(latest_statement, "基本每股收益"),
+    }
+    for key, value in facts.items():
+        if value not in (None, ""):
+            fundamentals[key] = value
+    if any(value not in (None, "") for value in facts.values()):
+        fundamentals["available"] = True
+        fundamentals.setdefault("provider", source)
+    valuation_facts = {
+        "pe_ttm": _tdx_first(merged_highlights, "市盈率(TTM)"),
+        "pb": _tdx_first(merged_highlights, "市净率"),
+        "market_cap": _tdx_first(merged_highlights, "总市值(元)"),
+    }
+    for key, value in valuation_facts.items():
+        if value not in (None, ""):
+            valuation[key] = value
+    if any(valuation.get(key) not in (None, "") for key in ("pe_ttm", "pb")):
+        valuation["available"] = True
+        valuation.setdefault("provider", source)
+
+
+def _preview_news_events(raw_text, source):
+    """Recover safe headlines from Hermes' truncated persisted news preview."""
+    events = []
+    for block in re.finditer(r'<untrusted_tool_result\b[^>]*source="([^"]*entity_related_news[^"]*)"[^>]*>(.*?)(?:</untrusted_tool_result>|(?=<untrusted_tool_result)|$)', str(raw_text or ""), re.S | re.I):
+        text = block.group(2).replace('\\"', '"').replace('\\n', ' ')
+        titles = re.findall(r'"(?:newsTitle|articleTitle|title|headline)"\s*:\s*"([^"]{4,240})"', text, re.I)
+        dates = re.findall(r'"(?:date|publishDate|publishedAt|publishTime)"\s*:\s*"([^"]{4,48})"', text, re.I)
+        for index, title in enumerate(titles[:5]):
+            clean_title = safe_text(title, 180)
+            if clean_title:
+                events.append({"date": safe_text(dates[index] if index < len(dates) else "", 48), "type": "watch", "title": clean_title, "summary": "", "provider": source, "source_name": source, "confidence": "unverified"})
+    return events
 
 
 def _stock_rows(value):
@@ -1407,6 +1566,41 @@ def _financial_metric_pack(data, field_desc):
     return metrics
 
 
+def _company_profile_from_f10(data, stock_code, stock_name, source, data_as_of):
+    """Normalize common F10/company payload aliases into publishable facts."""
+    if not isinstance(data, dict):
+        return {}
+    nested = next((data.get(key) for key in ("company", "profile", "basicInfo", "companyInfo", "f10") if isinstance(data.get(key), dict)), data)
+    aliases = {
+        "证券简称": ("stockName", "name", "secName", "securityName"),
+        "证券代码": ("stockCode", "code", "secCode", "tsCode"),
+        "所属行业": ("industry", "industryName", "industryNameL3", "idu4Lv3Name"),
+        "公司介绍": ("companyIntro", "companyProfile", "introduction", "companyDesc", "briefIntro"),
+        "主营业务": ("mainBusiness", "majorBusiness", "businessScope", "businessDescription", "mainProducts"),
+        "核心产品": ("products", "mainProduct", "productDescription"),
+        "法定代表人": ("legalRepresentative", "legalPerson"),
+        "董事长": ("chairman",),
+        "成立日期": ("establishDate", "foundDate", "listingDate"),
+        "注册资本": ("registeredCapital", "regCapital"),
+        "员工人数": ("employeeCount", "employees"),
+        "公司网站": ("website", "webSite"),
+    }
+    profile = {"available": True, "provider": source, "data_as_of": data_as_of, "stock_code": stock_code, "stock_name": stock_name}
+    for label, keys in aliases.items():
+        value = _first_value(nested, *keys)
+        if value not in (None, "", [], {}):
+            profile[label] = safe_text(value, 900 if label in {"公司介绍", "主营业务", "核心产品"} else 180)
+    for key, value in nested.items():
+        if key in {"available", "provider", "data_as_of", "records", "items", "list"} or value in (None, "", [], {}) or isinstance(value, (dict, list)):
+            continue
+        if len(profile) >= 20:
+            break
+        cleaned_key, cleaned_value = safe_text(key, 60), safe_text(value, 180)
+        if cleaned_key and cleaned_value and cleaned_key not in profile:
+            profile[cleaned_key] = cleaned_value
+    return profile if len(profile) > 6 else {}
+
+
 def recover_stock_data_from_tool_evidence(raw_text, source, stock_code, stock_name):
     """Normalize successful MCP calls even when Hermes misses its JSON turn."""
     payloads = _stock_tool_payloads(raw_text)
@@ -1419,20 +1613,25 @@ def recover_stock_data_from_tool_evidence(raw_text, source, stock_code, stock_na
     profile = {"available": False, "provider": source, "stock_code": stock_code, "stock_name": stock_name}
     source_urls = set()
 
-    def add_event(row, event_type):
-        title = safe_text(_first_value(row, "title", "announcementTitle", "newsTitle", "reportTitle", "name"), 180)
+    def add_event(row, event_type, *, entity_scoped=False):
+        title = safe_text(_first_value(row, "title", "announcementTitle", "newsTitle", "articleTitle", "headline", "reportTitle", "name"), 180)
         if not title:
             return
-        url = str(_first_value(row, "url", "sourceUrl", "source_url", "link", "articleUrl", "pdfUrl") or "").strip()
-        date = safe_text(_first_value(row, "publishedAt", "publishDate", "publishTime", "date", "announcementDate", "reportDate"), 48)
-        summary = safe_text(_first_value(row, "summary", "abstract", "content", "impactAnalysis", "keyPoints"), 500)
+        url = str(_first_value(row, "url", "sourceUrl", "source_url", "sourceLink", "link", "articleUrl", "pdfUrl", "attachmentUrl") or "").strip()
+        date = safe_text(_first_value(row, "publishedAt", "publishDate", "publishTime", "publishTimeStr", "date", "announcementDate", "reportDate"), 48)
+        summary = safe_text(_first_value(row, "summary", "abstract", "content", "description", "impactAnalysis", "keyPoints"), 500)
         aliases = [stock_name, stock_code]
         for prefix in ("中国", "贵州", "云南", "上海", "北京", "江苏", "浙江", "广东"):
             if stock_name.startswith(prefix) and len(stock_name) > len(prefix) + 1:
                 aliases.append(stock_name[len(prefix):])
-        if event_type == "watch" and not any(alias and alias in f"{title} {summary}" for alias in aliases):
+        # list_entity_related_news is already constrained by the requested
+        # security. Its headlines often omit the company name, so applying a
+        # second name-match here silently loses useful news evidence.
+        if entity_scoped and re.search(r"其他公司|与目标公司无关|无关内容", f"{title} {summary}", re.I):
             return
-        event = {"date": date, "type": event_type, "title": title, "summary": summary, "provider": source}
+        if event_type == "watch" and not entity_scoped and not any(alias and alias in f"{title} {summary}" for alias in aliases):
+            return
+        event = {"date": date, "type": event_type, "title": title, "summary": summary, "provider": source, "source_name": source}
         if is_direct_source_url(url):
             event["source_url"] = url
             if url not in source_urls:
@@ -1445,7 +1644,9 @@ def recover_stock_data_from_tool_evidence(raw_text, source, stock_code, stock_na
         rows = _stock_rows(data)
         first = rows[0] if rows else (data if isinstance(data, dict) else {})
         data_as_of = safe_text(_first_value(first, "dataTime", "sysTime", "tradeDate", "date", "reportDate"), 48)
-        if "quote" in lower or "realtime" in lower:
+        if "tdx_api_data" in lower:
+            _apply_tdx_facts(data, profile, fundamentals, valuation, stock_code, stock_name, source)
+        elif "quote" in lower or "realtime" in lower:
             change = _first_value(first, "changeRatio", "changePercent", "changePct")
             try:
                 change = round(float(change) * 100, 4) if change is not None and abs(float(change)) <= 1 else change
@@ -1508,17 +1709,35 @@ def recover_stock_data_from_tool_evidence(raw_text, source, stock_code, stock_na
                 "composite_score": _first_value(first, "score"),
             })
             fundamentals["score"] = {key: first.get(key) for key in ("financeScore", "financeScoreAvg", "industryScore", "industryScoreAvg") if first.get(key) not in (None, "")}
+        elif "f10" in lower or "company" in lower or "profile" in lower or "basic_info" in lower:
+            f10_profile = _company_profile_from_f10(first, stock_code, stock_name, source, data_as_of)
+            if f10_profile:
+                profile.update(f10_profile)
         elif "announcement" in lower:
             for row in rows[:8]:
                 add_event(row, "disclosure")
         elif "news" in lower:
             for row in rows[:8]:
-                add_event(row, "watch")
+                add_event(row, "watch", entity_scoped="entity_related_news" in lower)
         elif "forecast" in lower or "rating" in lower or "report_stock" in lower:
             institutional["latest_reports"].extend(rows[:8])
 
+    preview_events = _preview_news_events(raw_text, source)
+    known_event_titles = {str(item.get("title") or "") for item in result["event_timeline"]}
+    for event in preview_events:
+        if event["title"] not in known_event_titles:
+            result["event_timeline"].append(event)
+            known_event_titles.add(event["title"])
+
     fundamentals["valuation"] = valuation
-    fundamentals["available"] = any(bool(fundamentals[key]) for key in ("profitability", "growth", "strength")) or valuation["available"]
+    # A score response or a valuation-only response is still publishable
+    # financial evidence. Do not leave it in the audit snapshot merely
+    # because profitability/growth endpoints were not called in this run.
+    fundamentals["available"] = (
+        any(bool(fundamentals[key]) for key in ("profitability", "growth", "strength"))
+        or valuation["available"]
+        or bool(fundamentals.get("score"))
+    )
     institutional["available"] = bool(institutional["latest_reports"])
     result.update({
         "company_profile": profile, "fundamentals": fundamentals, "valuation": valuation,
@@ -1527,8 +1746,134 @@ def recover_stock_data_from_tool_evidence(raw_text, source, stock_code, stock_na
     })
     result["event_timeline"] = result["event_timeline"][:12]
     result["sources"] = result["sources"][:8]
-    result["available"] = bool(profile["available"] or fundamentals["available"] or result.get("market_snapshot") or result["event_timeline"])
+    # Any supported module is enough to carry the evidence snapshot to the
+    # API layer. In particular, institutional-only tool calls used to be
+    # silently discarded here before their standard fields could be merged.
+    result["available"] = bool(
+        profile["available"]
+        or fundamentals["available"]
+        or institutional["available"]
+        or result.get("market_snapshot")
+        or result["event_timeline"]
+        or result["sources"]
+    )
     return result
+
+
+def merge_stock_tool_evidence_into_report(report, verified_data, recovered, stock_name, stock_code):
+    """Append normalized MCP facts when an agent returns only partial blocks."""
+    if not isinstance(report, dict) or not isinstance(recovered, dict) or not recovered.get("available"):
+        return report
+    evidence_report = build_stock_tool_evidence_report(verified_data, recovered, stock_name, stock_code)
+    current_blocks = report.get("blocks") or report.get("report_blocks") or report.get("sections") or []
+    if not isinstance(current_blocks, list):
+        current_blocks = []
+    existing_titles = {safe_text(item.get("title"), 80) for item in current_blocks if isinstance(item, dict)}
+    for item in evidence_report.get("sections") or []:
+        if not isinstance(item, dict) or not item.get("body") or item.get("title") in existing_titles:
+            continue
+        current_blocks.append({"type": "narrative", "title": item["title"], "content": item["body"], "body": item["body"], "confidence": "supported", "evidence_refs": item.get("evidence_refs") or []})
+        existing_titles.add(item["title"])
+    report["blocks"] = current_blocks[:16]
+    current_events = report.get("event_timeline") or report.get("events") or []
+    if not isinstance(current_events, list):
+        current_events = []
+    event_keys = {(safe_text(item.get("date"), 48), safe_text(item.get("title"), 180)) for item in current_events if isinstance(item, dict)}
+    for item in recovered.get("event_timeline") or []:
+        key = (safe_text(item.get("date"), 48), safe_text(item.get("title"), 180))
+        if key[1] and key not in event_keys:
+            current_events.append(item)
+            event_keys.add(key)
+    report["event_timeline"] = current_events[:12]
+    current_sources = report.get("sources") or []
+    if not isinstance(current_sources, list):
+        current_sources = []
+    source_urls = {str(item.get("url") or "") for item in current_sources if isinstance(item, dict)}
+    for item in recovered.get("sources") or []:
+        if isinstance(item, dict) and item.get("url") and item["url"] not in source_urls:
+            current_sources.append(item)
+            source_urls.add(item["url"])
+    report["sources"] = current_sources[:12]
+    if not report.get("research_digest"):
+        report["research_digest"] = evidence_report.get("research_digest")
+    report["evidence_snapshot"] = recovered
+    return report
+
+
+def build_stock_tool_evidence_report(verified_data, recovered, stock_name, stock_code):
+    """Create safe report blocks from normalized successful tool results."""
+    data = merge_stock_evidence(verified_data, recovered)
+    report = build_stock_verified_fallback(data, stock_name, stock_code)
+    # Keep chart-backed market/technical facts, but drop legacy placeholder
+    # sections such as "财务指标待接入" when real tool evidence follows.
+    sections = [
+        item for item in (report.get("sections") or [])
+        if isinstance(item, dict) and item.get("title") in {"行情快照", "技术面与量价"}
+    ]
+
+    def text(value, limit=700):
+        return safe_text(value, limit).strip()
+
+    def metrics(value, limit=8):
+        if not isinstance(value, dict):
+            return []
+        result = []
+        for key, item in value.items():
+            if key in {"available", "provider", "data_as_of", "reason", "metrics"} or item in (None, "", [], {}) or isinstance(item, (dict, list)):
+                continue
+            label, shown = text(key, 60), text(item, 100)
+            if label and shown:
+                result.append(f"{label} {shown}")
+            if len(result) >= limit:
+                break
+        return result
+
+    profile = data.get("company_profile") if isinstance(data.get("company_profile"), dict) else {}
+    profile_lines = metrics(profile)
+    if profile_lines:
+        sections.append({"title": "公司定位补充", "body": f"{stock_name}：" + "；".join(profile_lines) + "。", "evidence_refs": []})
+
+    fundamentals = data.get("fundamentals") if isinstance(data.get("fundamentals"), dict) else {}
+    finance_lines = []
+    for group in ("profitability", "growth", "strength", "score"):
+        finance_lines.extend(metrics(fundamentals.get(group), 5))
+    if finance_lines:
+        sections.append({"title": "财务与经营线索", "body": f"{stock_name}已返回的可核验指标：" + "；".join(finance_lines[:12]) + "。未返回字段不作推断。", "evidence_refs": []})
+
+    event_lines = []
+    for item in [value for value in (data.get("event_timeline") or []) if isinstance(value, dict)][:6]:
+        title, summary = text(item.get("title"), 180), text(item.get("summary"), 360)
+        if title:
+            event_lines.append(f"{text(item.get('date'), 32) or '近期'}：{title}" + (f"。{summary}" if summary else ""))
+    if event_lines:
+        sections.append({"title": "近期公告与行业事件", "body": "\n".join(event_lines), "evidence_refs": []})
+
+    institutional = data.get("institutional_view") if isinstance(data.get("institutional_view"), dict) else {}
+    rating_lines = []
+    for item in (institutional.get("latest_reports") or [])[:5]:
+        if not isinstance(item, dict):
+            continue
+        title = text(item.get("reportTitle") or item.get("title"), 180)
+        pieces = (text(item.get("date") or item.get("reportDate"), 32), text(item.get("institutionName") or item.get("institution"), 80), text(item.get("ratingDescription") or item.get("rating"), 40), title)
+        if title:
+            rating_lines.append("｜".join(piece for piece in pieces if piece))
+    if rating_lines:
+        sections.append({"title": "机构观点线索", "body": "\n".join(rating_lines) + "\n历史机构观点仅作研究线索，不代表网站预测。", "evidence_refs": []})
+
+    report["sections"] = sections[:12]
+    report["blocks"] = [{"type": "narrative", "title": item["title"], "body": item["body"], "content": item["body"], "confidence": "supported", "evidence_refs": item.get("evidence_refs") or []} for item in report["sections"]]
+    report["summary"] = f"已从智能体本次完成的公开证据调用中恢复 {stock_name} 的公司、财务、事件或机构线索；未完成的 AI 归纳不作推断。"
+    report["status"] = "partial"
+    report["report_recovered"] = False
+    report["recovery_note"] = "智能体未在时限内形成最终研究 JSON，页面展示本次已成功返回并经结构化清洗的证据。"
+    report["research_digest"] = {
+        "title": "研究综述",
+        "content": "\n\n".join(f"## {item['title']}\n{item['body']}" for item in report["sections"] if item.get("body")),
+        "source": "evidence_recovery",
+        "confidence": "partial",
+    }
+    return report
+
 
 def is_valid_collect_item(title, summary, source_url, require_source_url=True):
     title_text = safe_text(title, 120).strip().strip('"').strip("'")
@@ -2247,8 +2592,8 @@ def handle_stock_data_collect(req):
         if use_a_data_fallback else
         "若上述 MCP 缺失关键字段，建议使用 MCP 服务 mx-ds-mcp 补充；缺失模块明确标记 unavailable。"
     )
-    prompt = f"""你是个股结构化数据采集器。请优先使用 Hermes 中的 MCP 服务 investoday 查询 {stock_name}（{stock_code}）。
-这是第一步的短任务：只要合并已经可以直接返回的事实，不做长文研究，不重复搜索。优先获取公司主营/行业或近期公告、财务与估值、资金或机构信息、最近事件。尽量并行调用；拿到部分数据后立即输出，不等待所有模块齐全。
+    prompt = f"""你是个股结构化数据采集器。使用 Hermes MCP 服务 {source} 查询 {stock_name}（{stock_code}）。
+这是第一步的短任务：只要合并已经可以直接返回的事实，不做长文研究，不重复搜索。第一个工具调用必须是 mcp__investoday__get_stock_f10（或当前服务中名称等价的 F10/公司资料接口），获取公司介绍、主营业务和核心产品；第二个调用必须是 mcp__investoday__list_entity_related_news（或公告接口）取得近期事件。F10 不可用才可改用其他 MCP，且不得把工具说明当作结果。最多 3 次工具调用，拿到部分数据后立即输出，不等待所有模块齐全。
 只采集真实可返回的数据，不编造、不用搜索结果页。
 {fallback_rule}
 管理员允许的辅助能力为：{', '.join(configured_tools)}。可使用技能获取丰富信息，在MCP 明确缺失关键字段时使用技能能力补齐。
@@ -2260,12 +2605,14 @@ def handle_stock_data_collect(req):
             collection_tools.append(tool)
     data, status, raw_output = run_picoclaw_agent_json(
         prompt,
-        timeout=configured_timeout("STOCK_DATA_COLLECT_TIMEOUT_SECONDS", 105, minimum=60, maximum=150),
+        timeout=configured_timeout("STOCK_DATA_COLLECT_TIMEOUT_SECONDS", 75, minimum=60, maximum=120),
         tools=collection_tools,
         include_raw=True,
-        max_iterations=4,
+        max_iterations=3,
         recover_tool_evidence=True,
         force_skills=False,
+        timeout_recovery_wait_seconds=10,
+        final_recovery_wait_seconds=10,
     )
     recovered = recover_stock_data_from_tool_evidence(raw_output, source, stock_code, stock_name)
     if recovered:
@@ -2288,55 +2635,60 @@ def handle_stock_data_collect(req):
     return {"source": source, "agent_status": status, "available": False, "error": "智能体 MCP 未返回结构化数据"}
 
 
-def handle_stock_research_generate(req):
-    """Run bounded evidence collection and stock research in one Hermes session."""
+def handle_stock_report_v2_generate(req):
+    """V2 base report: local market evidence plus one Hermes research session."""
     stock_code = input_value(req, "stock_code", input_value(req, "stock", ""))
     stock_name = input_value(req, "stock_name", stock_code or "个股")
     instructions = req.get("instructions") or []
     instructions = "\n".join(str(item) for item in instructions if str(item).strip()) if isinstance(instructions, list) else str(instructions)
     # Admin text is a research preference. Keep it bounded so legacy verbose
     # settings cannot crowd out verified data and the fixed system contract.
-    instructions = instructions.strip()[:900] or "聚焦公司事实、行业变化与风险提示，表达清晰、克制。"
+    instructions = instructions.strip()[:1400] or "聚焦公司事实、行业变化与风险提示，表达清晰、克制。"
     suggested_tools = ", ".join(str(item) for item in (req.get("tools") or []) if str(item).strip()) or "无；请根据缺口自行选择已安装能力"
     verified_data = input_value(req, "verified_data", {})
     prompt_data = compact_stock_report_data(verified_data)
-    prompt = f"""你是 A 股个股研究智能体，研究 {stock_name} 股票（{stock_code}）。本任务在一个会话内完成补证和报告，不要输出研究过程。
+    prompt = f"""你是 A 股个股研究智能体，研究 {stock_name}（{stock_code}）。本任务在一个会话内完成必要取证和最终报告，不输出研究过程。
 
 研究重点（管理员可编辑）：
 {instructions}
 
-研究预算与顺序：先使用网站已注入的行情和技术数据；如关键公司、财务、机构或事件字段缺失，优先调用一次 MCP（{(verified_data.get('mcp_research') or {}).get('source') or '已配置 MCP'}）补齐结构化事实；仅在仍有重要缺口时，最多再进行两次高价值检索，依次为公司公告/定期报告、近期公司或行业事件，最后才考虑资金或机构缺口。已有字段不得重复查询；取得足够证据后立即形成报告。
+研究顺序：先使用网站已注入的行情、日K和技术指标；若 investoday 可用，优先调用其股票 F10/公司资料能力补足公司介绍、主营业务和核心产品，再调用实体关联新闻或财务/机构中最缺失的一项。最多两次有效检索，优先直接公告、定期报告和可信财经文章；已有字段不得重复查询。工具返回关键事实后必须立即形成最终 JSON，不要继续规划、解释工具或等待非关键字段。
 
 已验证数据（唯一可用于数值事实的依据）：
 {json.dumps(prompt_data, ensure_ascii=False, separators=(',', ':'))}
 
-规则：网站行情与技术数据已经归一化。本阶段可使用管理员配置能力（{suggested_tools}）补充研究内容；不得复述工具原文、技能说明或接口字段。某字段仍缺失时只在确实影响结论的位置简短说明“数据暂未接入”，不要为缺失主题创建空区块。每项来自工具的新事实须同时写入 evidence，标注来源、时点、可信度及是否为直接链接。
+规则：不得复述工具原文、技能说明或接口字段。某字段仍缺失时只在确实影响结论的位置简短说明“数据暂未接入”，不要为缺失主题创建空区块。每项来自工具的新事实须同时写入 evidence，标注来源、时点、可信度及是否为直接链接。
 不得编造点位、财务、资金、评级、发布时间或 URL。数据缺失写“数据暂未接入/待验证”，不要用新闻推算数值。来源如能取得，优先提供 1-5 条可直接访问的公告、文章或 PDF URL；无法取得时返回空数组并标记 source_insufficient，不要为了凑数量编造链接或反复检索。搜索结果页不能作为来源。不得给出确定性买卖指令、收益承诺或目标收益。
 
-以信息完整、可核验和对用户有用为优先，按证据实际组织 5 至 8 个动态研究区块；没有有效证据的主题不创建空区块。优先覆盖公司定位与行业位置、消息事件、基本面估值、技术量价、资金或机构、行业比较、催化剂风险。区块 type 可选 narrative、metrics、table、timeline、comparison、risk、watchlist；每个区块包含 title、content、fact_items、analysis_items、pending_items、evidence_refs、confidence。每个区块尽量区分“事实：”“判断：”“待验证：”。summary 用 3-5 句概括核心结论；risk_factors 返回 3-5 条具体风险观察项；sources 返回实际取得的直接来源，按证据质量排序。先完成内容研究和交叉核验，再在最后一步做必要压缩并输出结构化 JSON；不要把工具调用过程、搜索结果列表或检索失败细节放入 content。
+以信息完整、可核验和对用户有用为优先，按证据实际组织 4 至 10 个动态研究区块；没有有效证据的主题不创建空区块。优先覆盖公司定位与行业位置、消息事件、基本面估值、技术量价、资金或机构、行业比较、催化剂风险、新闻信息舆情。区块 type 可选 narrative、metrics、table、timeline、comparison、risk、watchlist；每个区块包含 title、content、fact_items、analysis_items、pending_items、evidence_refs、confidence。每个区块尽量区分“事实：”“判断：”“待验证：”。summary 用 3-5 句概括核心结论；risks 返回 3-5 条具体风险观察项；sources 返回实际取得的直接来源，按证据质量排序。
 
 core_summary 单独返回：overall_view 只能是偏积极/中性/偏谨慎/证据不足；conclusion 用 3-5 句综合概括股票当前基本情况，包括但不限于消息面、技术面、基本面和主要风险；news_view、technical_view、fundamental_view 分别说明依据；risk_level 只能是低/中/较高/证据不足；conditional_guidance 使用“若……则应优先评估……”“可关注……能否确认”等条件式语言；evidence_refs 引用来源标题。不得给出买卖、具体仓位、止损价、网站目标价或收益承诺。
 
-不要输出工具调用过程、技能说明、搜索结果列表、搜索建议、论坛内容、网页导航或检索失败细节。最终必须直接回传一个完整 JSON 对象，不要 Markdown。不得把完整报告写入本地文件，不得只回复完成状态。字段：title、evidence（数组，title/source_name/url/published_at/confidence/direct）、core_summary、blocks、risk_factors、event_timeline、catalysts、sources（title/source_name/url/published_at）、generated_at、compliance_note。"""
+不要输出工具调用过程、技能说明、搜索结果列表、搜索建议、论坛内容、网页导航或检索失败细节。最终必须直接回传一个完整 JSON 对象，不要 Markdown。不得把完整报告写入本地文件，不得只回复完成状态。字段：title、summary、overall_view、risk_level、blocks、events、catalysts、risks、sources（title/source_name/url/published_at）、chart_annotations、compliance_note。"""
     ai_data, agent_status, raw_agent_output = run_picoclaw_agent_json(
         prompt,
         # Keep the Bridge response inside the website client's request budget.
         # A timed-out narrative must fall back to the verified snapshot rather
         # than turning the whole stock task into an HTTP ReadTimeout.
         timeout=configured_timeout(
-            "STOCK_RESEARCH_TIMEOUT_SECONDS",
-            165,
+            "STOCK_REPORT_V2_TIMEOUT_SECONDS",
+            150,
             minimum=90,
-            maximum=180,
+            maximum=160,
         ),
         tools=req.get("tools"),
         include_raw=True,
-        max_iterations=5,
+        # A research report needs enough turns to finish after its bounded
+        # MCP/search calls. Intermediate tool payloads are normalized locally
+        # only when Hermes does not reach its final report turn.
+        max_iterations=8,
         recover_tool_evidence=True,
         # A completed Hermes result can be persisted in the dashboard shortly
         # after the one-shot process reaches its local deadline. Recover that
         # terminal JSON before falling back to a thinner factual report.
         timeout_recovery_wait_seconds=30,
+        # Keep the full V2 path within the API worker's three-minute budget.
+        final_recovery_wait_seconds=30,
         # This single session is responsible for bounded MCP/search evidence
         # collection. Keep Hermes tool use available; publication filtering
         # below, rather than safe mode, prevents tool manuals from surfacing.
@@ -2346,34 +2698,34 @@ core_summary 单独返回：overall_view 只能是偏积极/中性/偏谨慎/证
     # Do not open a second agent session merely to repair JSON. The local
     # recovery below handles Markdown and partial text; verified data is the
     # final fallback. This keeps a normal basic task to at most two sessions.
-    if not ai_data and raw_agent_output:
-        ai_data = recover_stock_report_text(raw_agent_output, stock_name, stock_code)
-        if ai_data:
-            ai_data["agent_status"] = agent_status
-    if not ai_data and raw_agent_output:
-        # Hermes may time out after successful MCP/search calls but before its
-        # final JSON turn. Recover normalized facts only, never tool text.
+    recovered = {}
+    if raw_agent_output:
         recovered = recover_stock_data_from_tool_evidence(
             raw_agent_output,
             str((verified_data.get("mcp_research") or {}).get("source") or "agent_mcp"),
             stock_code,
             stock_name,
         )
-        search_events = recover_stock_search_evidence(raw_agent_output)
-        if recovered or search_events:
-            merged_data = merge_stock_evidence(verified_data, recovered)
-            if search_events:
-                merged_data["event_timeline"] = [*(merged_data.get("event_timeline") or []), *search_events]
-                merged_data["sources"] = [*(merged_data.get("sources") or []), *search_events]
-            ai_data = build_stock_verified_fallback(merged_data, stock_name, stock_code)
-            ai_data["agent_status"] = "hermes_tool_evidence_recovered"
+        if not ai_data and recovered.get("available"):
+            ai_data = build_stock_tool_evidence_report(verified_data, recovered, stock_name, stock_code)
+            ai_data["agent_status"] = "hermes_structured_evidence_recovered"
             ai_data["evidence_snapshot"] = recovered
+    if not ai_data and raw_agent_output:
+        ai_data = recover_stock_report_text(raw_agent_output, stock_name, stock_code)
+        if ai_data:
+            ai_data["agent_status"] = agent_status
     if isinstance(ai_data, dict) and ai_data:
+        ai_data = merge_stock_tool_evidence_into_report(ai_data, verified_data, recovered, stock_name, stock_code)
         ai_data["blocks"] = normalize_stock_blocks(ai_data)
         if ai_data.get("status") == "unavailable" and not ai_data.get("sections") and not ai_data["blocks"]:
             ai_data = {}
         else:
             ai_data["sources"] = normalize_report_sources(ai_data)
+            if not ai_data.get("research_digest"):
+                digest_source = "dashboard_recovery" if ai_data.get("status") == "agent_recovered" else "agent_final"
+                digest = extract_stock_research_digest(ai_data, stock_name, stock_code, digest_source)
+                if digest:
+                    ai_data["research_digest"] = digest
     if isinstance(ai_data, dict) and ai_data:
         if len(ai_data["sources"]) < 2:
             ai_data["status"] = "source_insufficient"
@@ -2393,12 +2745,6 @@ core_summary 单独返回：overall_view 只能是偏积极/中性/偏谨慎/证
     fallback["agent_status"] = agent_status
     fallback["generated_at"] = now_str()
     return fallback
-
-
-# Keep the prior task name working for existing administrator settings and
-# saved requests. New member analysis uses `stock_research_generate`.
-def handle_stock_report_generate(req):
-    return handle_stock_research_generate(req)
 
 
 def handle_stock_master_review(req):
@@ -2639,10 +2985,8 @@ TASK_REGISTRY = {
     "market_brief_generate": handle_market_brief_generate,
     "market_report_generate": handle_market_report_generate,
     "stock_brief_generate": handle_stock_brief_generate,
-    "stock_report_generate": handle_stock_report_generate,
-    "stock_analysis_report": handle_stock_report_generate,
-    "stock_research_generate": handle_stock_research_generate,
     "stock_data_collect": handle_stock_data_collect,
+    "stock_report_v2_generate": handle_stock_report_v2_generate,
     "stock_master_review": handle_stock_master_review,
     "stock_personalized_review": handle_stock_personalized_review,
     "question_answer_generate": handle_question_answer_generate,

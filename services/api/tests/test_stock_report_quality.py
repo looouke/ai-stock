@@ -1,6 +1,7 @@
 import unittest
 
 from app.services.stock_report_quality import publish_stock_report, sanitize_public_stock_report
+from app.services.stock_analysis_service import StockAnalysisService
 
 
 class StockReportQualityTests(unittest.TestCase):
@@ -193,6 +194,97 @@ class StockReportQualityTests(unittest.TestCase):
         public = sanitize_public_stock_report({"stock": {"stock_name": "中科飞测", "stock_code": "688361"}, **report})
         self.assertEqual(public["source_coverage"], "limited")
         self.assertTrue(public["quality"]["publishable"])
+
+    def test_keeps_clean_research_digest_and_strips_audit_fields(self):
+        raw = {
+            "blocks": [{"title": "技术位置", "content": "中科飞测现价低于MA20，短期趋势仍需结合成交量确认。"}],
+            "research_digest": {
+                "title": "研究综述",
+                "content": "## 公司与行业\n中科飞测主营半导体检测设备，行业需求与订单兑现需要结合公司后续披露核验。\n\n## 技术观察\n当前价格位置低于MA20，短期波动风险仍需结合成交量和后续走势确认。",
+                "source": "agent_final",
+                "confidence": "supported",
+            },
+        }
+        report = publish_stock_report(raw, self.verified, "中科飞测", "688361")
+        self.assertEqual(report["research_digest"]["source"], "agent_final")
+        self.assertIn("半导体检测设备", report["research_digest"]["content"])
+        public = sanitize_public_stock_report({"stock": {"stock_name": "中科飞测", "stock_code": "688361"}, **report, "agent_raw_content": "private"})
+        self.assertIn("research_digest", public)
+        self.assertNotIn("agent_raw_content", public)
+        self.assertNotIn("rejected_digest", public["quality"])
+
+    def test_rejects_noisy_research_digest(self):
+        raw = {
+            "research_digest": {
+                "content": "<hermes_tool_evidence> retrieved_entities 数组与返回数据结构，调用 /v1/rag-entity-retrieve。中科飞测。",
+                "source": "dashboard_recovery",
+            },
+        }
+        report = publish_stock_report(raw, self.verified, "中科飞测", "688361")
+        self.assertIsNone(report["research_digest"])
+        self.assertEqual(report["quality"]["rejected_digest"], "包含工具、技能或搜索页面噪声")
+
+    def test_keeps_entity_scoped_news_without_company_name_in_headline(self):
+        raw = {
+            "event_timeline": [{
+                "date": "2026-08-28", "type": "watch", "title": "白酒行业渠道库存仍待观察",
+                "summary": "行业需求与渠道去化节奏会影响白酒企业经营预期。",
+                "source_url": "https://www.sse.com.cn/disclosure/listedinfo/announcement/", "provider": "investoday",
+            }],
+        }
+        report = publish_stock_report(raw, self.verified, "贵州茅台", "600519")
+        self.assertEqual(report["event_timeline"][0]["title"], "白酒行业渠道库存仍待观察")
+        self.assertEqual(report["event_timeline"][0]["source_url"], "https://www.sse.com.cn/disclosure/listedinfo/announcement/")
+
+    def test_keeps_f10_profile_and_related_news_after_public_republish(self):
+        payload = {
+            "stock": {"stock_name": "中科飞测", "stock_code": "688361"},
+            "agent_status": "hermes_ok",
+            "company_profile": {
+                "available": True, "provider": "investoday", "industry": "半导体设备",
+                "公司介绍": "中科飞测面向集成电路制造提供检测和量测设备。",
+                "主营业务": "半导体质量控制设备的研发、生产与销售。",
+                "核心产品": "无图形晶圆缺陷检测设备、图形晶圆缺陷检测设备。",
+            },
+            "event_timeline": [{
+                "date": "2026-08-28", "type": "watch", "title": "半导体设备行业订单节奏值得跟踪",
+                "summary": "中科飞测所在产业链的资本开支与订单兑现会影响经营预期。", "provider": "investoday",
+            }],
+            "blocks": [{"title": "技术位置", "content": "中科飞测的均线与成交量变化仍需结合后续走势确认。"}],
+            "sources": self.verified["sources"],
+        }
+        public = sanitize_public_stock_report(payload)
+        company = next(item for item in public["blocks"] if item["title"] == "公司概况")
+        self.assertIn("半导体质量控制设备", company["body"])
+        self.assertIn("核心产品", company["body"])
+        self.assertEqual(public["event_timeline"][0]["title"], "半导体设备行业订单节奏值得跟踪")
+
+    def test_valuation_and_score_only_evidence_populates_standard_financial_modules(self):
+        normalized = StockAnalysisService._normalize_mcp_snapshot({
+            "available": True,
+            "data_as_of": "2026-08-28",
+            "valuation": {"pe_ttm": 61.2, "pb": 7.8, "ps_ttm": 12.4},
+            "fundamentals": {
+                "score": {
+                    "financeScore": 72,
+                    "financeScoreAvg": 61,
+                    "industryScore": 68,
+                    "industryScoreAvg": 57,
+                },
+            },
+            "company_profile": {"composite_score": 75},
+        }, "investoday")
+        fundamentals = normalized["fundamentals"]
+        self.assertTrue(fundamentals["available"])
+        self.assertTrue(fundamentals["valuation"]["available"])
+        self.assertEqual(fundamentals["valuation"]["pe_ttm"], 61.2)
+
+        report = publish_stock_report({}, normalized, "中科飞测", "688361")
+        blocks = {item["title"]: item["body"] for item in report["blocks"]}
+        self.assertIn("基本面与估值", blocks)
+        self.assertIn("PE(TTM) 61.2", blocks["基本面与估值"])
+        self.assertIn("研究评分与行业位置", blocks)
+        self.assertIn("综合评分 75", blocks["研究评分与行业位置"])
 
 
 if __name__ == "__main__":

@@ -201,17 +201,20 @@ class StockAnalysisService:
             or data.get("fundamental_metrics")
             or {}
         )
-        profitability = fundamentals.get("profitability_ttm") or {}
+        profitability = fundamentals.get("profitability_ttm") or fundamentals.get("profitability") or {}
         growth = fundamentals.get("growth_ttm") or fundamentals.get("growth") or {}
         assign_if_missing(fundamentals, "revenue_yoy", pick("revenue_yoy") or growth.get("revenue_yoy"))
         assign_if_missing(fundamentals, "profit_yoy", pick("profit_yoy", "netprofit_yoy") or growth.get("profit_yoy"))
         assign_if_missing(fundamentals, "gross_margin", pick("gross_margin") or profitability.get("gross_margin_pct"))
+        assign_if_missing(fundamentals, "operating_margin", pick("operating_margin") or profitability.get("operating_margin_pct"))
+        assign_if_missing(fundamentals, "net_margin", pick("net_margin") or profitability.get("net_margin_pct"))
         assign_if_missing(fundamentals, "roe", pick("roe") or profitability.get("roe_pct"))
+        assign_if_missing(fundamentals, "roa", pick("roa") or profitability.get("roa_pct"))
+        assign_if_missing(fundamentals, "roic", pick("roic") or profitability.get("roic_pct"))
         assign_if_missing(fundamentals, "debt_to_assets", pick("debt_to_assets") or fundamentals.get("debt_to_assets_pct"))
         assign_if_missing(fundamentals, "operating_cashflow_yoy", pick("operating_cashflow_yoy") or growth.get("operating_cashflow_yoy"))
         assign_if_missing(fundamentals, "provider", source)
         assign_if_missing(fundamentals, "data_as_of", data.get("data_as_of"))
-        fundamentals["available"] = bool(profitability or growth or any(fundamentals.get(key) is not None for key in ("revenue_yoy", "gross_margin", "roe")))
         valuation = dict(data.get("valuation") or data.get("valuation_metrics") or fundamentals.get("valuation") or {})
         if valuation.get("pb") in (None, "") and valuation.get("pb_ttm") is not None:
             valuation["pb"] = valuation["pb_ttm"]
@@ -219,6 +222,21 @@ class StockAnalysisService:
         assign_if_missing(valuation, "data_as_of", data.get("data_as_of"))
         valuation["available"] = bool(valuation.get("pe_ttm") is not None or valuation.get("pb") is not None or valuation.get("ps_ttm") is not None)
         fundamentals["valuation"] = valuation
+        # Valuation-only and score-only MCP responses are still valid
+        # financial evidence. Compute availability only after the nested
+        # valuation envelope has been normalized.
+        fundamentals["available"] = bool(
+            fundamentals.get("available")
+            or profitability
+            or growth
+            or valuation.get("available")
+            or fundamentals.get("score")
+            or any(fundamentals.get(key) is not None for key in (
+                "revenue_yoy", "profit_yoy", "gross_margin", "operating_margin",
+                "net_margin", "roe", "roa", "roic", "debt_to_assets",
+                "operating_cashflow_yoy",
+            ))
+        )
 
         events = data.get("event_timeline") or data.get("events") or []
         if isinstance(events, dict):
@@ -347,8 +365,6 @@ class StockAnalysisService:
             "cash_to_debt": (fundamentals.get("cash_to_debt"), strength.get("cash_to_debt_pct")),
         }.items():
             fundamentals[key] = first(*values)
-        fundamentals["available"] = bool(fundamentals.get("available") or profitability or growth or strength or any(fundamentals.get(key) is not None for key in ("revenue_yoy", "gross_margin", "roe")))
-
         valuation = fundamentals.setdefault("valuation", {})
         if not isinstance(valuation, dict):
             valuation = fundamentals["valuation"] = {}
@@ -356,6 +372,19 @@ class StockAnalysisService:
         for key, aliases in {"pe_ttm": ("pe_ttm", "pe"), "pe_forward": ("pe_forward",), "pb": ("pb", "pb_ttm"), "ps_ttm": ("ps_ttm", "ps"), "peg": ("peg",), "ev_ebitda": ("ev_ebitda",), "dividend_yield": ("dividend_yield", "dividend_yield_pct")}.items():
             valuation[key] = first(valuation.get(key), *(metrics.get(alias) for alias in aliases))
         valuation["available"] = bool(valuation.get("available") or any(valuation.get(key) is not None for key in ("pe_ttm", "pb", "ps_ttm", "ev_ebitda")))
+        fundamentals["available"] = bool(
+            fundamentals.get("available")
+            or profitability
+            or growth
+            or strength
+            or valuation.get("available")
+            or fundamentals.get("score")
+            or any(fundamentals.get(key) is not None for key in (
+                "revenue_yoy", "profit_yoy", "gross_margin", "operating_margin",
+                "net_margin", "roe", "roa", "roic", "eps_growth",
+                "equity_ratio", "cash_to_debt",
+            ))
+        )
         warnings = data.setdefault("quality_warnings", [])
         if as_number(valuation.get("pe_ttm")) is not None and as_number(valuation.get("pe_ttm")) > 1000:
             warnings.append("PE(TTM) 极端高值，可能因盈利基数过低，暂不作为正常估值比较。")
@@ -624,24 +653,17 @@ class StockAnalysisService:
         now = self._now()
         cache_key = f"{market}:{stock_code}"
         with self._lock:
-            base = self._conn.execute(
-                "SELECT * FROM stock_bases WHERE cache_key = ? AND created_ts >= ? ORDER BY created_ts DESC LIMIT 1",
-                (cache_key, now.timestamp() - self.CACHE_SECONDS),
-            ).fetchone()
-            # A user explicitly submitted a new request, so completed reports
-            # must not be silently reused. Only followers of an active base
-            # share its in-flight collection and report generation.
-            if not base or base["status"] not in {"queued", "running"}:
-                base_id = str(uuid4())
-                self._conn.execute(
-                    "INSERT INTO stock_bases VALUES (?, ?, ?, ?, ?, 'queued', NULL, NULL, NULL, 0, ?, ?)",
-                    (base_id, cache_key, stock_code, stock_name, market, now.timestamp(), now.isoformat()),
-                )
-                should_queue = True
-                base_status = "queued"
-            else:
-                base_id, base_status = base["id"], base["status"]
-                should_queue = False
+            # V2 intentionally creates an independent research session for
+            # every explicit submission. The market-data service keeps its
+            # own short-lived quote/K-line cache, but AI conclusions and
+            # sources are never inherited from an earlier or concurrent job.
+            base_id = str(uuid4())
+            self._conn.execute(
+                "INSERT INTO stock_bases VALUES (?, ?, ?, ?, ?, 'queued', NULL, NULL, NULL, 0, ?, ?)",
+                (base_id, cache_key, stock_code, stock_name, market, now.timestamp(), now.isoformat()),
+            )
+            should_queue = True
+            base_status = "queued"
             job_id = str(uuid4())
             status = "completed" if base_status == "completed" else ("needs_review" if base_status == "needs_review" else "queued")
             inherited_error = base["error"] if status == "needs_review" else None
@@ -834,7 +856,12 @@ class StockAnalysisService:
         try:
             # A provider may hang before its own HTTP timeout is reached. Keep
             # the application worker bounded so other users are not blocked.
-            payload = await asyncio.wait_for(self._run_agent(dict(base)), timeout=840)
+            # V2 deliberately uses one bounded research session. Market data
+            # is collected locally; an agent timeout must not trigger a second
+            # legacy collection/report chain.
+            # A bounded evidence pass may run before the single research
+            # session when local data has no company detail or events.
+            payload = await asyncio.wait_for(self._run_agent(dict(base)), timeout=300)
             self._update_base_progress(base_id, "validating_report", 85, "正在校验研究内容并补全可用数据")
             # Recover safe, readable language first. A single model phrase
             # must not reduce an otherwise factual report to an opaque error.
@@ -1117,6 +1144,22 @@ class StockAnalysisService:
             sections.append(section("技术与量价", "；".join(technical_text) + "。仅作趋势和风险观察，不构成交易指令。"))
         else:
             sections.append(section("技术与量价", f"数据暂未接入：{technical.get('reason') or '未返回可核验技术指标'}。"))
+        profile = data.get("company_profile") if isinstance(data.get("company_profile"), dict) else {}
+        profile_fields = (
+            ("公司介绍", "公司介绍"), ("company_intro", "公司介绍"),
+            ("主营业务", "主营业务"), ("major_business", "主营业务"),
+            ("核心产品", "核心产品"), ("products", "核心产品"),
+            ("industry", "所属行业"), ("所属行业", "所属行业"),
+            ("market", "市场"), ("董事长", "董事长"), ("法定代表人", "法定代表人"),
+        )
+        profile_parts, profile_labels = [], set()
+        for key, label in profile_fields:
+            item = profile.get(key)
+            if item not in (None, "", [], {}) and label not in profile_labels:
+                profile_parts.append(f"{label} {str(item)[:900]}")
+                profile_labels.add(label)
+        if profile_parts:
+            sections.append(section("公司概况", "；".join(profile_parts)))
         sections.append(section("财务与估值", "；".join([
             f"营收同比 {value(fundamentals.get('revenue_yoy'), '%')}", f"利润同比 {value(fundamentals.get('profit_yoy'), '%')}",
             f"毛利率 {value(fundamentals.get('gross_margin'), '%')}", f"营业利润率 {value(fundamentals.get('operating_margin'), '%')}",
@@ -1143,8 +1186,9 @@ class StockAnalysisService:
             f"最新机构观点 {value(latest.get('inst'))} {value(latest.get('rating'))}：{value(latest.get('title'))}",
             f"共识说明 {value((institutional.get('consensus') or {}).get('note') if isinstance(institutional.get('consensus'), dict) else institutional.get('consensus_note'))}",
         ])))
-        event_text = "；".join(f"{item.get('date') or '待定'} {item.get('title') or item.get('summary') or '事件线索'}" for item in events[:6] if isinstance(item, dict))
-        sections.append(section("消息、风险与待验证", f"事件线索：{event_text or '数据暂未接入'}。智能体状态：{agent_error[:140]}。以上为已保存事实数据，缺失项不作推断。"))
+        event_text = "；".join(f"{item.get('date') or '近期'} {item.get('title') or item.get('summary') or '事件线索'}" for item in events[:6] if isinstance(item, dict))
+        if event_text:
+            sections.append(section("消息与事件", f"已获取的公开事件线索：{event_text}。"))
         return {
             "title": f"{base['stock_name']}（{base['stock_code']}）个股研究报告",
             "summary": f"已整理 {base['stock_name']} 的行情、技术、财务估值、资金筹码和机构数据；智能体文字解读缺失部分已用真实字段展示，未返回的模块明确标注数据暂未接入。",
@@ -1229,7 +1273,7 @@ class StockAnalysisService:
         # The Bridge owns separate collection/report budgets. Give its HTTP
         # response enough headroom so a completed Hermes session is not cut
         # off by the website client first.
-        client = create_agent_client(cfg, timeout_seconds=max(float(cfg.timeout_seconds), 600))
+        client = create_agent_client(cfg, timeout_seconds=max(float(cfg.timeout_seconds), 190))
         stage_durations_ms: dict[str, float] = {}
         self._update_base_progress(base["id"], "loading_data", 15, "正在整理行情与已核验数据")
         data_started = time.monotonic()
@@ -1281,14 +1325,24 @@ class StockAnalysisService:
                 "status": "delegated_to_primary_research",
                 "a_data_fallback_enabled": bool(data_settings.get("stock_a_data_fallback_enabled", True)),
             }
-        # Member analysis uses one bounded Hermes session. The legacy data
-        # collection task remains available for administrator diagnostics and
-        # offline retries, but must not add a second serial session here.
+        # V2 uses one bounded Hermes session. Local quote/K-line data is the
+        # only price source and is never re-collected by the agent.
         missing_module_names = [
             key for key in ("company_profile", "fundamentals", "capital_flow", "institutional_view")
             if not bool((research_data.get(key) or {}).get("available"))
         ]
-        should_precollect = False
+        profile = research_data.get("company_profile") if isinstance(research_data.get("company_profile"), dict) else {}
+        needs_company_detail = not any(profile.get(key) for key in (
+            "major_business", "主营业务", "公司介绍", "company_intro", "companyIntro", "mainBusiness",
+        ))
+        needs_events = not bool(research_data.get("event_timeline"))
+        # The normal V2 path still has one research session. This short,
+        # targeted evidence pass is only used for the recurring real-world
+        # failure mode where the research model never calls F10/news itself.
+        should_precollect = (
+            data_settings.get("stock_research_provider") == "agent_mcp"
+            and (needs_company_detail or needs_events)
+        )
         if should_precollect:
             precollect_started = time.monotonic()
             self._update_base_progress(base["id"], "collecting_evidence", 35, "正在补充缺失的研究证据")
@@ -1305,7 +1359,10 @@ class StockAnalysisService:
                         tools=suggested_tools,
                         output_schema={"market_snapshot": {}, "company_profile": {}, "fundamentals": {}, "valuation": {}, "capital_flow": {}, "institutional_view": {}, "event_timeline": [], "sources": []},
                     ),
-                    timeout=120,
+                    # The Bridge collector has a deliberately short tool
+                    # budget. Let it finish its final evidence recovery
+                    # instead of cancelling the HTTP request first.
+                    timeout=110,
                 )
                 mcp_response = self._report_object(mcp_data)
                 mcp_status = str(mcp_response.get("agent_status") or "")
@@ -1349,22 +1406,21 @@ class StockAnalysisService:
         try:
             self._update_base_progress(base["id"], "collecting_evidence", 35, "正在核验关键事实与直接来源")
             data = await client.run_task(
-            "stock_research_generate",
+            "stock_report_v2_generate",
             input_payload={
                 "request_id": base["id"], "stock_code": base["stock_code"], "stock_name": base["stock_name"],
                 "market": base["market"], "requested_at": self._now().isoformat(), "verified_data": research_data,
             },
-            instructions=[item for item in [prompt_config.prompt if prompt_config and prompt_config.prompt else "", "研究顺序：先完成事实取证，再按信息的重要性组织公司、财务估值、技术、资金、事件、行业、风险与观察条件。最终输出动态 blocks，不强制八个固定章节；每个 block 标明事实、判断或待验证事项。缺失授权数据明确写数据暂未接入，不得编造。"] if item],
+            instructions=[item for item in [prompt_config.prompt if prompt_config and prompt_config.prompt else "", "网站行情、日K和技术指标为唯一价格依据。单一会话内补证并形成报告；不要返回工具原文、技能说明、接口字段或搜索页面内容。"] if item],
             # Pass the configured tools as provider-neutral suggestions. The
             # client keeps Hermes discovery open while HTTP bridges receive
             # them in their task payload.
             tools=suggested_tools,
             output_schema={
-                "title": "string",
-                "evidence": [{"title": "string", "source_name": "string", "url": "https url or empty", "published_at": "string", "confidence": "high|medium|low", "direct": True}],
+                "title": "string", "summary": "string", "overall_view": "偏积极|中性|偏谨慎|证据不足", "risk_level": "低|中|较高|证据不足",
                 "core_summary": {"overall_view": "偏积极|中性|偏谨慎|证据不足", "conclusion": "string", "news_view": "string", "technical_view": "string", "fundamental_view": "string", "risk_level": "低|中|较高|证据不足", "conditional_guidance": ["string"], "evidence_refs": ["source title"]},
                 "blocks": [{"type": "narrative|metrics|table|timeline|comparison|risk|watchlist", "title": "string", "content": "string|object|array", "fact_items": ["string"], "analysis_items": ["string"], "pending_items": ["string"], "evidence_refs": ["source title"], "confidence": "verified|supported|unverified"}],
-                "risk_factors": ["string"], "event_timeline": [{"date": "YYYY-MM-DD|待定", "type": "positive|negative|disclosure|watch", "title": "string", "summary": "string", "source_url": "https url"}],
+                "risks": ["string"], "events": [{"date": "YYYY-MM-DD|待定", "type": "positive|negative|disclosure|watch", "title": "string", "summary": "string", "source_url": "https url"}],
                 "catalysts": [{"direction": "positive|negative|watch", "title": "string", "date": "YYYY-MM-DD|待定", "confidence": "high|medium|low", "source_url": "https url"}],
                 "sources": [{"title": "string", "source_name": "string", "url": "https url", "published_at": "string"}], "generated_at": "ISO datetime", "compliance_note": "string",
             },
@@ -1373,6 +1429,84 @@ class StockAnalysisService:
             data = self._verified_data_fallback(base, research_data, f"智能体调用异常：{exc.__class__.__name__}")
         stage_durations_ms["generating_report"] = round((time.monotonic() - report_started) * 1000, 1)
         raw = self._report_object(data)
+        # Hermes may complete tool calls but miss its final JSON turn. The
+        # Bridge then returns a normalized evidence snapshot alongside the
+        # recovered blocks. Merge those verified fields back into the main
+        # data packet so the member report renders valuation and score cards,
+        # not only a transient prose paragraph.
+        evidence_snapshot = raw.get("evidence_snapshot") if isinstance(raw.get("evidence_snapshot"), dict) else {}
+        evidence_merge: dict[str, Any] = {"applied": [], "events_added": 0, "sources_added": 0}
+        if evidence_snapshot.get("available"):
+            recovered_data = self._normalize_mcp_snapshot(
+                evidence_snapshot,
+                str((research_data.get("mcp_research") or {}).get("source") or "agent_mcp"),
+            )
+            for key in ("market_snapshot", "company_profile", "fundamentals", "capital_flow", "institutional_view"):
+                incoming = recovered_data.get(key)
+                current = research_data.get(key)
+                if not isinstance(incoming, dict) or not incoming:
+                    continue
+                if not isinstance(current, dict):
+                    research_data[key] = incoming
+                    continue
+                merged = dict(current)
+                for field, value in incoming.items():
+                    if field == "available":
+                        merged[field] = bool(current.get(field) or value)
+                    elif isinstance(merged.get(field), dict) and isinstance(value, dict):
+                        nested = dict(merged[field])
+                        for nested_key, nested_value in value.items():
+                            if nested_key == "available":
+                                nested[nested_key] = bool(nested.get(nested_key) or nested_value)
+                            elif nested.get(nested_key) in (None, "", [], {}):
+                                nested[nested_key] = nested_value
+                        merged[field] = nested
+                    elif merged.get(field) in (None, "", [], {}):
+                        merged[field] = value
+                research_data[key] = merged
+                evidence_merge["applied"].append(key)
+            existing_events = research_data.get("event_timeline") if isinstance(research_data.get("event_timeline"), list) else []
+            seen_events = {(str(item.get("date") or ""), str(item.get("title") or "")) for item in existing_events if isinstance(item, dict)}
+            for item in recovered_data.get("event_timeline") or []:
+                key = (str(item.get("date") or ""), str(item.get("title") or ""))
+                if isinstance(item, dict) and key[1] and key not in seen_events:
+                    existing_events.append(item)
+                    seen_events.add(key)
+                    evidence_merge["events_added"] += 1
+            research_data["event_timeline"] = existing_events[:20]
+            existing_sources = research_data.get("sources") if isinstance(research_data.get("sources"), list) else []
+            source_urls = {str(item.get("url") or item.get("source_url") or "") for item in existing_sources if isinstance(item, dict)}
+            for item in recovered_data.get("sources") or []:
+                if not isinstance(item, dict):
+                    continue
+                url = str(item.get("url") or item.get("source_url") or "")
+                if url and url not in source_urls:
+                    existing_sources.append(item)
+                    source_urls.add(url)
+                    evidence_merge["sources_added"] += 1
+            research_data["sources"] = existing_sources[:20]
+            mcp_state = research_data.setdefault("mcp_research", {})
+            mcp_state.update({"enabled": True, "status": "recovered_from_primary_agent", "recovered_modules": evidence_merge["applied"]})
+            modules = research_data.setdefault("data_modules", {})
+            for key, module in (("fundamentals", "fundamentals"), ("capital_flow", "capital_flow"), ("institutional_view", "institutional")):
+                if isinstance(research_data.get(key), dict) and research_data[key].get("available"):
+                    modules[module] = "available"
+            if research_data["event_timeline"]:
+                modules["events"] = "available"
+            research_data = self._enrich_research_data(research_data, str((research_data.get("mcp_research") or {}).get("source") or "agent_mcp"))
+        # The V2 envelope uses concise public names; retain read compatibility
+        # with existing persistence/rendering fields.
+        if not raw.get("event_timeline") and isinstance(raw.get("events"), list):
+            raw["event_timeline"] = raw["events"]
+        if not raw.get("risk_factors") and isinstance(raw.get("risks"), list):
+            raw["risk_factors"] = raw["risks"]
+        supplied_core = raw.get("core_summary") if isinstance(raw.get("core_summary"), dict) else {}
+        raw["core_summary"] = {
+            **supplied_core,
+            "overall_view": supplied_core.get("overall_view") or raw.get("overall_view"),
+            "risk_level": supplied_core.get("risk_level") or raw.get("risk_level"),
+            "conclusion": supplied_core.get("conclusion") or raw.get("summary"),
+        }
         agent_evidence = raw.get("evidence") if isinstance(raw.get("evidence"), list) else []
         if str(raw.get("status") or "").lower() in {"unavailable", "error", "failed"} and not raw.get("report_recovered"):
             raw = self._verified_data_fallback(base, research_data, str(raw.get("agent_status") or raw.get("status") or "agent unavailable"))
@@ -1463,10 +1597,10 @@ class StockAnalysisService:
         report_mode = "verified_data_fallback" if raw.get("report_recovered") or raw.get("status") == "verified_data_fallback" else ("partial" if len(blocks) < 2 else "ai_research")
         known_report_keys = {
             "status", "title", "summary", "blocks", "report_blocks", "sections", "risk_factors", "evidence",
-            "event_timeline", "catalysts", "research_evidence", "sources", "generated_at", "compliance_note", "agent_status",
+            "event_timeline", "events", "catalysts", "risks", "chart_annotations", "overall_view", "risk_level", "research_evidence", "sources", "generated_at", "compliance_note", "agent_status",
             "agent_request_id", "agent_raw_content", "report_recovered", "report_mode", "data_coverage",
             "missing_modules", "quality_warnings", "recovery_note", "content", "body", "markdown",
-            "analysis_text", "analysis", "answer", "text", "_agent_meta",
+            "analysis_text", "analysis", "answer", "text", "research_digest", "_agent_meta",
         }
         agent_extensions = {key: value for key, value in raw.items() if key not in known_report_keys and value not in (None, "", [], {})}
         raw_for_publication = dict(raw)
@@ -1496,14 +1630,18 @@ class StockAnalysisService:
             "agent_meta": agent_meta,
             "evidence": agent_evidence[:30],
             "rejected_blocks": published["quality"]["rejected_blocks"],
+            "rejected_digest": published["quality"].get("rejected_digest"),
+            "evidence_merge": evidence_merge,
         }
         return {
             **research_data,
             "stock": {"stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"]},
             "title": published["title"], "summary": published["summary"], "core_summary": published["core_summary"],
             "sections": published["sections"], "blocks": published["blocks"], "report_blocks": published["report_blocks"], "risk_factors": published["risk_factors"],
+            "research_digest": published["research_digest"],
             "agent_request_id": str(raw.get("agent_request_id") or base["id"]),
             "sources": published["sources"], "event_timeline": published["event_timeline"], "catalysts": published["catalysts"],
+            "chart_annotations": raw.get("chart_annotations") if isinstance(raw.get("chart_annotations"), list) else [],
             "generated_at": str(raw.get("generated_at") or self._now().isoformat()), "compliance_note": str(raw.get("compliance_note") or DISCLAIMER),
             "report_mode": report_mode,
             "agent_status": str(raw.get("agent_status") or ("success" if not raw.get("report_recovered") else "unavailable")),
