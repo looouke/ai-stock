@@ -5,6 +5,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=shilei
+Group=shilei
+Environment=HOME=/home/shilei
+Environment=PATH=/home/shilei/.local/bin:/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=/opt/ai-stock/api-bridge
 EnvironmentFile=/etc/ai-stock/bridge.env
 ExecStart=/opt/ai-stock/api-bridge/.venv/bin/python server.py

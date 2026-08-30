@@ -5,6 +5,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+User=shilei
+Group=shilei
+Environment=HOME=/home/shilei
+Environment=PATH=/home/shilei/.local/bin:/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=/opt/ai-stock/services/api
 EnvironmentFile=/etc/ai-stock/api.env
 ExecStart=/opt/ai-stock/services/api/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8101

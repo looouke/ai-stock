@@ -19,13 +19,13 @@ Do not publish ports 8101 or 8601 to the LAN.
 
 ```bash
 sudo mkdir -p /opt/ai-stock /etc/ai-stock
-sudo chown -R "$USER":"$USER" /opt/ai-stock
+sudo chown -R shilei:shilei /opt/ai-stock
 # Upload/extract the project to /opt/ai-stock, then:
 cd /opt/ai-stock/services/api
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+sudo -u shilei -H python3 -m venv .venv
+sudo -u shilei -H .venv/bin/pip install -r requirements.txt
 cd /opt/ai-stock/api-bridge
-python3 -m venv .venv
+sudo -u shilei -H python3 -m venv .venv
 sudo cp /opt/ai-stock/deploy/examples/api.env /etc/ai-stock/api.env
 sudo cp /opt/ai-stock/deploy/examples/bridge.env /etc/ai-stock/bridge.env
 sudo cp /opt/ai-stock/deploy/systemd/ai-stock-bridge.service /etc/systemd/system/
@@ -36,9 +36,9 @@ curl http://127.0.0.1:8601/health
 curl http://127.0.0.1:8101/health
 ```
 
-Verify `command -v hermes` before starting the bridge. If Hermes was installed
-only for a different Linux user, install it for the service user or place its
-absolute command path in `/etc/ai-stock/bridge.env`.
+Verify `sudo -u shilei -H bash -lc 'command -v hermes'` before starting the
+bridge. If Hermes is outside `/home/shilei/.local/bin`, place its absolute
+command path in `/etc/ai-stock/bridge.env` as `HERMES_AGENT_CMD=/path/hermes`.
 
 ## 1Panel OpenResty
 
