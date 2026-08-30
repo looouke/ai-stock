@@ -25,6 +25,11 @@ logs/
 *.tmp
 *.temp
 api-bridge/.daemon.*
+
+# Deployment archives and runtime migration staging may contain credentials.
+deploy/*.zip
+deploy/migration-*/
+deploy/app-migration-consistent.sqlite3
 .DS_Store
 Thumbs.db
 
