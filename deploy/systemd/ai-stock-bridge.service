@@ -1,0 +1,15 @@
+[Unit]
+Description=AI Stock Hermes Bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/ai-stock/api-bridge
+EnvironmentFile=/etc/ai-stock/bridge.env
+ExecStart=/opt/ai-stock/api-bridge/.venv/bin/python server.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

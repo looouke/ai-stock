@@ -1,10 +1,11 @@
 (function () {
-  // Keep the API host aligned with the page host. Cookies issued for localhost
-  // are not sent to 127.0.0.1 (and vice versa), even though both are local.
-  const API_HOST = window.location.hostname === "localhost" ? "localhost" : "127.0.0.1";
-  // 8100 is occupied by an unreplaceable legacy local process. The current
-  // website API runs on 8101 so newly submitted stock tasks use this build.
-  const API_BASE = `http://${API_HOST}:8101/api`;
+  // Development keeps the API process separate; deployed sites use OpenResty
+  // to proxy the same-origin /api path so LAN clients never call their own localhost.
+  const isLocalDevelopment = ["localhost", "127.0.0.1"].includes(window.location.hostname)
+    && ["3000", "4173", "4400"].includes(window.location.port);
+  const API_BASE = isLocalDevelopment
+    ? `http://${window.location.hostname}:8101/api`
+    : `${window.location.origin}/api`;
   const CALENDAR_API_BASE = `${API_BASE}/calendar`;
   const MARKET_API_BASE = `${API_BASE}/market`;
   const AUTH_API_BASE = `${API_BASE}/auth`;

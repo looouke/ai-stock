@@ -1,5 +1,9 @@
 (function () {
-  const API_BASE = "http://127.0.0.1:8101/api/admin";
+  const isLocalDevelopment = ["localhost", "127.0.0.1"].includes(window.location.hostname)
+    && ["3000", "4173", "4400"].includes(window.location.port);
+  const API_BASE = isLocalDevelopment
+    ? `http://${window.location.hostname}:8101/api/admin`
+    : `${window.location.origin}/api/admin`;
   const jobId = new URLSearchParams(window.location.search).get("job_id") || "";
   let detail = null;
   const $ = (selector) => document.querySelector(selector);
