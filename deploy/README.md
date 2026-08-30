@@ -26,8 +26,8 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cd /opt/ai-stock/api-bridge
 python3 -m venv .venv
-cp /opt/ai-stock/deploy/env/api.env.example /etc/ai-stock/api.env
-cp /opt/ai-stock/deploy/env/bridge.env.example /etc/ai-stock/bridge.env
+sudo cp /opt/ai-stock/deploy/examples/api.env /etc/ai-stock/api.env
+sudo cp /opt/ai-stock/deploy/examples/bridge.env /etc/ai-stock/bridge.env
 sudo cp /opt/ai-stock/deploy/systemd/ai-stock-bridge.service /etc/systemd/system/
 sudo cp /opt/ai-stock/deploy/systemd/ai-stock-api.service /etc/systemd/system/
 sudo systemctl daemon-reload
