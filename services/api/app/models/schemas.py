@@ -247,7 +247,7 @@ class AdminAgentSettings(BaseModel):
     calendar_collect_task: str = "calendar_news_collect"
     calendar_summary_task: str = "calendar_summary_generate"
     market_analysis_task: str = "market_analysis"
-    stock_analysis_task: str = "stock_report_v2_generate"
+    stock_analysis_task: str = "stock_report_v3_generate"
     question_answer_task: str = "financial_question_answer"
     stock_screening_task: str = "stock_screening"
 

@@ -272,9 +272,58 @@ class StockDataService:
         self._cache[cache_key] = (time.monotonic(), payload)
         return {**payload, "cached": False}
 
+    async def get_chart_data(self, stock_code: str, stock_name: str = "") -> dict[str, Any]:
+        """Return only the local facts required by the V3 chart workspace.
+
+        V3 deliberately leaves company, finance, news, and event research to
+        the single Hermes session. Fetching those provider modules here used
+        to delay task creation and duplicated work the agent was asked to do.
+        """
+        code = str(stock_code).strip().upper()
+        settings = market_chart_service.get_settings()
+        cache_key = f"chart:{settings['stock_research_provider']}:{code}"
+        cached = self._cache.get(cache_key)
+        if cached and time.monotonic() - cached[0] < settings["cache_seconds"]:
+            return {**cached[1], "cached": True}
+        if not code.isdigit() or len(code) != 6:
+            return self._empty(code, stock_name, "仅支持 6 位 A 股代码获取行情图表。")
+        try:
+            if settings["stock_research_provider"] == "tushare":
+                try:
+                    candles = await self._fetch_tushare(code)
+                    provider = "tushare"
+                except Exception:
+                    if not settings["stock_public_fallback_enabled"]:
+                        raise
+                    candles = await self._fetch_eastmoney(code)
+                    provider = "eastmoney"
+            else:
+                try:
+                    candles = await self._fetch_eastmoney(code)
+                    provider = "eastmoney"
+                except Exception:
+                    if not settings["stock_public_fallback_enabled"]:
+                        raise
+                    candles = await self._fetch_tencent(code)
+                    provider = "tencent"
+        except Exception as exc:
+            return self._empty(code, stock_name, f"行情数据暂不可用：{str(exc)[:120]}")
+        if len(candles) < 22:
+            return self._empty(code, stock_name, "行情序列不足，暂不计算技术指标。")
+        payload = self._build_payload(code, stock_name, provider, candles)
+        try:
+            quote = await self._fetch_quote_eastmoney(code)
+        except Exception:
+            quote = {}
+        if quote:
+            payload["market_snapshot"].update({key: value for key, value in quote.items() if value not in (None, "")})
+            payload["market_snapshot"]["available"] = payload["market_snapshot"].get("last_price") is not None
+        self._cache[cache_key] = (time.monotonic(), payload)
+        return {**payload, "cached": False}
+
     async def get_chart(self, stock_code: str, period: str = "day") -> dict[str, Any]:
         if period == "day":
-            data = await self.get_research_data(stock_code)
+            data = await self.get_chart_data(stock_code)
             return {"period": "day", "available": bool(data.get("technical", {}).get("available")), "technical": data.get("technical"), "reason": data.get("technical", {}).get("reason", "")}
         code = str(stock_code).strip().upper()
         if not code.isdigit() or len(code) != 6:

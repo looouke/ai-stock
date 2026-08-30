@@ -99,6 +99,10 @@ class AdminContentService:
         for item in payload.items:
             data = item.model_dump()
             data["tools"] = [str(tool).strip() for tool in item.tools if str(tool).strip()]
+            if item.module == "stock" and item.enabled:
+                missing = [token for token in ("{{stock_name}}", "{{stock_code}}") if token not in data["prompt"]]
+                if missing:
+                    raise ValueError("个股分析 Prompt 必须包含 {{stock_name}} 和 {{stock_code}} 占位符")
             items.append(AdminAgentTaskPromptConfig(**data))
         self._agent_task_prompts = items
         self._ensure_agent_task_prompt_defaults()
@@ -225,6 +229,24 @@ class AdminContentService:
             items = [item for item in items if item.status == status]
         items.sort(key=lambda item: item.updated_at, reverse=True)
         return AdminAIContentResponse(count=len(items), items=items)
+
+    def list_public_notices(self) -> list[dict]:
+        """Expose only administrator-published notice fields to public pages."""
+        items = [
+            item for item in self._content_pool.values()
+            if item.module == "notice" and item.status == "published"
+        ]
+        items.sort(key=lambda item: item.updated_at, reverse=True)
+        return [
+            {
+                "id": item.id,
+                "title": item.title,
+                "summary": item.summary,
+                "body": item.body,
+                "published_at": item.updated_at,
+            }
+            for item in items[:8]
+        ]
 
     def update_ai_content(self, item_id: str, payload: AdminAIContentUpdate) -> AdminAIContentItem:
         item = self._require_content_item(item_id)
@@ -471,14 +493,25 @@ class AdminContentService:
             AdminAgentTaskPromptConfig(
                 module="stock",
                 label="个股分析",
-                task_name="stock_report_v2_generate",
+                task_name="stock_report_v3_generate",
                 tools=[],
                 output_usage="用于个股页 AI report，后台审核后展示。",
                 prompt=(
-                    "你是经验丰富的 A 股研究编辑。以网站提供的真实行情和技术指标为数值依据，优先补充公司公告、"
-                    "定期报告、行业变化、经营事件和机构观点。输出清晰、丰富但克制的研究报告，区分事实、AI 判断和待验证事项。"
-                    "围绕公司定位、事件、基本面估值、技术量价、资金或机构、行业比较、催化剂与风险组织有效区块；"
-                    "没有证据的主题不要凑空章节。仅使用直接文章、公告或 PDF 作为来源，不提供买卖指令、仓位、目标价或收益承诺。"
+                    "请对 {{stock_name}}（{{stock_code}}）进行全面、深入且可读性强的个股研究，"
+                    "形成一份可直接给用户阅读的完整报告。"
+                ),
+            ),
+            AdminAgentTaskPromptConfig(
+                module="stock_personalization",
+                label="持仓个性化分析",
+                task_name="stock_personalized_review",
+                tools=[],
+                output_usage="基础报告完成后，结合用户私有持仓和盈亏生成仅该用户可读的个性化复评。",
+                prompt=(
+                    "基于输入的完整个股研究报告、真实行情摘要及用户仓位和盈亏信息，"
+                    "生成持仓个性化风险观察。重点解释持仓集中度、盈亏状态、研究结论与"
+                    "技术风险之间的关系，给出条件式观察，不重复完整基础报告。"
+                    "不得给出买卖指令、仓位调整、目标价、止损价或收益承诺。"
                 ),
             ),
             AdminAgentTaskPromptConfig(
@@ -510,13 +543,13 @@ class AdminContentService:
         for item in self._default_agent_task_prompts():
             if item.module not in existing:
                 self._agent_task_prompts.append(item)
-        # V2 has a fixed base task contract. Existing installations may keep
+        # V3 has a fixed base task contract. Existing installations may keep
         # their research direction and allowed tools, but cannot route member
         # reports through the retired collection/research handlers.
         default_stock = next((item for item in self._default_agent_task_prompts() if item.module == "stock"), None)
         for item in self._agent_task_prompts:
             if item.module == "stock":
-                item.task_name = "stock_report_v2_generate"
+                item.task_name = "stock_report_v3_generate"
                 if default_stock and str(item.prompt).startswith("你是经验丰富的 A 股个股研究智能体编辑"):
                     item.prompt = default_stock.prompt
 
@@ -527,6 +560,7 @@ class AdminContentService:
             "calendar_summary": 30,
             "market": 40,
             "stock": 50,
+            "stock_personalization": 55,
             "question": 60,
             "screening": 70,
         }
@@ -570,6 +604,8 @@ class AdminContentService:
             agent_data.setdefault("protocol", "json_http")
             agent_data.setdefault("command", "")
             agent_data.setdefault("model", "")
+            if agent_data.get("stock_analysis_task") == "stock_report_v2_generate":
+                agent_data["stock_analysis_task"] = "stock_report_v3_generate"
             self._agent_settings = AdminAgentSettings(**agent_data)
         if data.get("agent_task_prompts"):
             self._agent_task_prompts = [

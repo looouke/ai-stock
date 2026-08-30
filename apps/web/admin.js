@@ -28,6 +28,7 @@
     agent: { title: "智能体管理", eyebrow: "Agent Control", description: "统一管理智能体网关、任务 Prompt 和技能路由。" },
     calendar: { title: "财经日历", eyebrow: "Calendar Operations", description: "管理新闻采集、事件提炼、审核发布与定时任务。" },
     market: { title: "大盘分析", eyebrow: "Market Intelligence", description: "生成、审核和发布 A 股大盘 AI 报告。" },
+    notices: { title: "网站公告", eyebrow: "Site Notices", description: "创建、编辑、上架和删除面向所有访客的网站公告。" },
     stock: { title: "个股分析", eyebrow: "Stock Intelligence", description: "查看用户私有请求，并处理异常或需要人工复核的报告。" },
     member: { title: "会员服务", eyebrow: "Member Services", description: "配置会员可用的功能与服务入口。" },
     system: { title: "审核与功能", eyebrow: "Platform Rules", description: "查看自动审核规则与站点功能控制。" }
@@ -67,6 +68,7 @@
     }
     if (activeAdminView === "member") { loadMemberOperations(); loadMarketActivityHistory(); loadCardCodeOperations(); loadReferralOperations(); }
     if (activeAdminView === "masters") loadStockMasters();
+    if (activeAdminView === "notices") loadNotices();
     if (activeAdminView === "system") loadSiteNavigation();
     if (updateHash) history.replaceState(null, "", `#${activeAdminView}`);
   }
@@ -420,6 +422,76 @@
     if (node) node.textContent = text;
   }
 
+  function setNoticeStatus(text) {
+    const node = $("#adminNoticeStatus");
+    if (node) node.textContent = text;
+  }
+
+  async function loadNotices() {
+    const list = $("#adminNoticeList");
+    if (!list) return;
+    setNoticeStatus("读取中");
+    try {
+      const data = await request("/ai-content?module=notice");
+      const items = data.items || [];
+      setNoticeStatus(`${data.count || 0} 条`);
+      list.innerHTML = items.length ? items.map((item) => `
+        <article class="notice-admin-item" data-notice-id="${escapeHtml(item.id)}">
+          <div class="notice-admin-edit">
+            <input data-notice-field="title" type="text" value="${escapeHtml(item.title)}" />
+            <input data-notice-field="summary" type="text" value="${escapeHtml(item.summary)}" placeholder="简短摘要" />
+            <textarea data-notice-field="body" rows="4">${escapeHtml(item.body)}</textarea>
+          </div>
+          <div class="notice-admin-meta"><span class="admin-status ${escapeHtml(item.status)}">${escapeHtml(statusLabel[item.status] || item.status)}</span><time>更新于 ${escapeHtml(String(item.updated_at || "").replace("T", " ").slice(0, 16))}</time></div>
+          <div class="admin-row-actions">
+            <button type="button" data-notice-save="${escapeHtml(item.id)}">保存</button>
+            <button type="button" data-notice-publish="${escapeHtml(item.id)}">上架</button>
+            <button type="button" data-notice-unpublish="${escapeHtml(item.id)}">下架</button>
+            <button class="danger-button" type="button" data-notice-delete="${escapeHtml(item.id)}">删除</button>
+          </div>
+        </article>
+      `).join("") : '<div class="loading-line">暂无网站公告。</div>';
+    } catch (error) {
+      setNoticeStatus("读取失败");
+      list.innerHTML = `<div class="loading-line">${escapeHtml(error.message)}</div>`;
+    }
+  }
+
+  async function createNotice(event) {
+    event.preventDefault();
+    const title = $("#noticeCreateTitle")?.value.trim() || "";
+    const summary = $("#noticeCreateSummary")?.value.trim() || "";
+    const body = $("#noticeCreateBody")?.value.trim() || "";
+    if (!title || !body) return;
+    try {
+      await request("/ai-content", { method: "POST", body: JSON.stringify({ module: "notice", title, summary, body, task_name: "site_notice", risk_level: "low" }) });
+      $("#noticeCreateForm")?.reset();
+      setNoticeStatus("已新建草稿");
+      await loadNotices();
+    } catch (error) { setNoticeStatus(error.message || "新建失败"); }
+  }
+
+  async function updateNotice(id) {
+    const item = document.querySelector(`[data-notice-id="${CSS.escape(id)}"]`);
+    if (!item) return;
+    const field = (name) => item.querySelector(`[data-notice-field="${name}"]`)?.value.trim() || "";
+    try {
+      await request(`/ai-content/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ title: field("title"), summary: field("summary"), body: field("body") }) });
+      setNoticeStatus("已保存");
+      await loadNotices();
+    } catch (error) { setNoticeStatus(error.message || "保存失败"); }
+  }
+
+  async function noticeAction(action, id) {
+    if (action === "delete" && !window.confirm("确认删除这条网站公告吗？")) return;
+    const path = action === "delete" ? "/ai-content/delete" : action === "publish" ? "/ai-content/publish" : "/ai-content/unpublish";
+    try {
+      await request(path, { method: "POST", body: JSON.stringify({ ids: [id] }) });
+      setNoticeStatus(action === "publish" ? "已上架" : action === "unpublish" ? "已下架" : "已删除");
+      await loadNotices();
+    } catch (error) { setNoticeStatus(error.message || "操作失败"); }
+  }
+
   function setTaskPromptStatus(text) {
     const node = $("#adminTaskPromptStatus");
     if (node) node.textContent = text;
@@ -689,7 +761,7 @@
       calendar_collect_task: $("#agentCalendarCollectTask")?.value.trim() || "calendar_news_collect",
       calendar_summary_task: $("#agentCalendarSummaryTask")?.value.trim() || "calendar_summary_generate",
       market_analysis_task: $("#agentMarketTask")?.value.trim() || "market_analysis",
-      stock_analysis_task: "stock_report_v2_generate",
+      stock_analysis_task: "stock_report_v3_generate",
       question_answer_task: $("#agentQuestionTask")?.value.trim() || "financial_question_answer",
       stock_screening_task: $("#agentScreeningTask")?.value.trim() || "stock_screening"
     };
@@ -704,7 +776,7 @@
       calendar_collect_task: $("#agentCalendarCollectTask")?.value.trim() || "calendar_news_collect",
       calendar_summary_task: $("#agentCalendarSummaryTask")?.value.trim() || "calendar_summary_generate",
       market_analysis_task: $("#agentMarketTask")?.value.trim() || "market_analysis",
-      stock_analysis_task: "stock_report_v2_generate",
+      stock_analysis_task: "stock_report_v3_generate",
       question_answer_task: $("#agentQuestionTask")?.value.trim() || "financial_question_answer",
       stock_screening_task: $("#agentScreeningTask")?.value.trim() || "stock_screening"
     };
@@ -722,7 +794,7 @@
     if ($("#agentCalendarCollectTask")) $("#agentCalendarCollectTask").value = settings.calendar_collect_task || "calendar_news_collect";
     if ($("#agentCalendarSummaryTask")) $("#agentCalendarSummaryTask").value = settings.calendar_summary_task || "calendar_summary_generate";
     if ($("#agentMarketTask")) $("#agentMarketTask").value = settings.market_analysis_task || "market_analysis";
-    if ($("#agentStockTask")) $("#agentStockTask").value = "stock_report_v2_generate";
+    if ($("#agentStockTask")) $("#agentStockTask").value = "stock_report_v3_generate";
     if ($("#agentQuestionTask")) $("#agentQuestionTask").value = settings.question_answer_task || "financial_question_answer";
     if ($("#agentScreeningTask")) $("#agentScreeningTask").value = settings.stock_screening_task || "stock_screening";
     updateAgentProviderHint();
@@ -851,7 +923,7 @@
         </div>
         <label>
           Prompt / instructions
-          <textarea data-task-field="prompt">${escapeHtml(item.prompt || "")}</textarea>
+          <textarea data-task-field="prompt" ${item.module === "stock" ? 'placeholder="必须包含 {{stock_name}} 和 {{stock_code}}"' : ""}>${escapeHtml(item.prompt || "")}</textarea>
         </label>
       </article>
     `;
@@ -905,7 +977,7 @@
       renderTaskPrompts(latestTaskPrompts);
       setTaskPromptStatus("已保存");
     } catch (error) {
-      setTaskPromptStatus("保存失败");
+      setTaskPromptStatus(error.message || "保存失败");
     }
   }
 
@@ -1692,6 +1764,15 @@
       if (target instanceof HTMLInputElement) setAIContentSelection(target.checked);
     });
     $("#adminReloadMarketScheduler")?.addEventListener("click", loadMarketSchedulerStatus);
+    $("#noticeCreateForm")?.addEventListener("submit", createNotice);
+    $("#adminNoticeList")?.addEventListener("click", async (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.dataset.noticeSave) await updateNotice(target.dataset.noticeSave);
+      if (target.dataset.noticePublish) await noticeAction("publish", target.dataset.noticePublish);
+      if (target.dataset.noticeUnpublish) await noticeAction("unpublish", target.dataset.noticeUnpublish);
+      if (target.dataset.noticeDelete) await noticeAction("delete", target.dataset.noticeDelete);
+    });
     $("#saveSiteNavigation")?.addEventListener("click", saveSiteNavigation);
     $("#reloadSiteNavigation")?.addEventListener("click", loadSiteNavigation);
     $("#adminRefreshStockJobs")?.addEventListener("click", loadStockJobs);

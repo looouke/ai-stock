@@ -54,6 +54,12 @@ async def get_site_navigation() -> dict:
     return content_service.get_site_navigation()
 
 
+@router.get("/notices")
+async def list_public_notices() -> dict:
+    """Public notice feed; only explicitly published records are returned."""
+    return {"items": content_service.list_public_notices()}
+
+
 @router.put("/site-navigation")
 async def update_site_navigation(payload: dict, x_admin_token: str | None = Header(default=None)) -> dict:
     require_admin(x_admin_token)

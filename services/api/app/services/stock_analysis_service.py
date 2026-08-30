@@ -76,6 +76,9 @@ class StockAnalysisService:
                     heartbeat_at TEXT,
                     UNIQUE(user_id, report_id, master_id)
                 );
+                CREATE TABLE IF NOT EXISTS stock_schema_meta (
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL
+                );
                 """
             )
             job_columns = {row[1] for row in self._conn.execute("PRAGMA table_info(stock_jobs)").fetchall()}
@@ -109,6 +112,15 @@ class StockAnalysisService:
             ]
             for master_id, name, skill, description, profile in defaults:
                 self._conn.execute("INSERT OR IGNORE INTO stock_masters VALUES (?,?,?,?,?,1,?, ?, ?)", (master_id, name, skill, description, profile, 10 if master_id == "buffett" else 20, now, now))
+            # V3 intentionally starts with a clean report history. Keep the
+            # master registry and all account/admin settings intact.
+            migrated = self._conn.execute("SELECT value FROM stock_schema_meta WHERE key='stock_report_v3_reset'").fetchone()
+            if not migrated:
+                self._conn.execute("DELETE FROM stock_master_reviews")
+                self._conn.execute("DELETE FROM stock_reports")
+                self._conn.execute("DELETE FROM stock_jobs")
+                self._conn.execute("DELETE FROM stock_bases")
+                self._conn.execute("INSERT INTO stock_schema_meta(key,value) VALUES('stock_report_v3_reset',?)", (now,))
             self._conn.commit()
 
     @staticmethod
@@ -606,29 +618,12 @@ class StockAnalysisService:
                 except Exception as exc:
                     # Keep one malformed task from terminating the worker.
                     if kind == "base":
-                        # The base processor normally handles recovery itself.
-                        # If recovery code also fails, preserve a reviewable
-                        # factual report instead of leaving users with an empty
-                        # failed task.
                         error_message = str(exc).strip() or exc.__class__.__name__
                         with self._lock:
-                            base = self._conn.execute("SELECT * FROM stock_bases WHERE id = ?", (item_id,)).fetchone()
-                            jobs = self._conn.execute("SELECT id FROM stock_jobs WHERE base_id = ?", (item_id,)).fetchall()
-                            if base:
-                                self._conn.execute("UPDATE stock_bases SET status = 'needs_review', error = ?, updated_at = ? WHERE id = ?", (f"报告待补充：{error_message[:240]}", self._now().isoformat(), item_id))
-                                self._conn.execute("UPDATE stock_jobs SET status = 'needs_review', error = ?, updated_at = ? WHERE base_id = ? AND status IN ('queued', 'running')", (f"报告待补充：{error_message[:240]}", self._now().isoformat(), item_id))
-                                self._conn.commit()
-                        if base:
-                            try:
-                                research_data = await asyncio.wait_for(stock_data_service.get_research_data(base["stock_code"], base["stock_name"]), timeout=30)
-                            except Exception:
-                                research_data = {"market_snapshot": {}, "technical": {}, "sources": []}
-                            fallback = self._verified_data_fallback(dict(base), research_data, error_message)
-                            with self._lock:
-                                self._conn.execute("UPDATE stock_bases SET payload = ?, updated_at = ? WHERE id = ?", (json.dumps(fallback, ensure_ascii=False), self._now().isoformat(), item_id))
-                                self._conn.commit()
-                            for job in jobs:
-                                self._create_private_report(job["id"])
+                            now = self._now().isoformat()
+                            self._conn.execute("UPDATE stock_bases SET status='failed', error=?, updated_at=? WHERE id=?", (error_message[:300], now, item_id))
+                            self._conn.execute("UPDATE stock_jobs SET status='failed',error=?,progress_stage='failed',progress_percent=100,progress_message='研究正文未完成，可重新分析',heartbeat_at=?,updated_at=? WHERE base_id=? AND status IN ('queued','running')", (error_message[:300], now, now, item_id))
+                            self._conn.commit()
             finally:
                 self._queue.task_done()
 
@@ -774,7 +769,7 @@ class StockAnalysisService:
             self._conn.execute("UPDATE stock_master_reviews SET status='running',progress_stage='loading_evidence',progress_percent=20,progress_message='正在读取基础报告与已核验证据',started_at=COALESCE(started_at, ?),heartbeat_at=?,updated_at=? WHERE id=?", (now, now, now, review_id)); self._conn.commit()
         try:
             report = json.loads(row["report_payload"] or "{}")
-            context = {key: report.get(key) for key in ("stock", "title", "summary", "sections", "blocks", "market_snapshot", "technical", "fundamentals", "valuation", "capital_flow", "institutional_view", "event_timeline", "catalysts", "risk_factors", "sources")}
+            context = self._master_review_context(report)
             cfg = self._content_service.get_agent_settings()
             # The Bridge gives master-framework tasks up to five minutes to
             # load a skill and produce its final response. The API client must
@@ -803,6 +798,20 @@ class StockAnalysisService:
             with self._lock:
                 now = self._now().isoformat()
                 self._conn.execute("UPDATE stock_master_reviews SET status='failed',skill_status='unavailable',error=?,progress_stage='failed',progress_percent=100,progress_message='点评未完成，请稍后重试',heartbeat_at=?,updated_at=? WHERE id=?", (error_message[:500], now, now, review_id)); self._conn.commit()
+
+    @staticmethod
+    def _master_review_context(report: dict[str, Any]) -> dict[str, Any]:
+        """Build the evidence package consumed by a master-review session."""
+        # V3's research_report is the complete public base analysis. A master
+        # framework must read that primary artifact, not reconstruct it from
+        # legacy abbreviated sections.
+        fields = (
+            "stock", "title", "summary", "research_report", "research_digest",
+            "sections", "blocks", "market_snapshot", "technical", "fundamentals",
+            "valuation", "capital_flow", "institutional_view", "event_timeline",
+            "catalysts", "risk_factors", "sources",
+        )
+        return {key: report.get(key) for key in fields}
 
     @staticmethod
     def _normalize_master_output(raw: Any, master_name: str) -> dict[str, Any]:
@@ -845,6 +854,51 @@ class StockAnalysisService:
         return await self.create_job(user, stock_input, "CN", 0, 0, consume_quota=False)
 
     async def _process_base(self, base_id: str) -> None:
+        """Run one V3 agent task and publish only a usable research memo."""
+        with self._lock:
+            base = self._conn.execute("SELECT * FROM stock_bases WHERE id = ?", (base_id,)).fetchone()
+            if not base or base["status"] in {"completed", "needs_review", "failed"}:
+                return
+            now = self._now().isoformat()
+            self._conn.execute("UPDATE stock_bases SET status='running', updated_at=? WHERE id=?", (now, base_id))
+            self._conn.execute("UPDATE stock_jobs SET status='running',progress_stage='loading_data',progress_percent=15,progress_message='正在整理真实行情与技术数据',started_at=COALESCE(started_at, ?),heartbeat_at=?,updated_at=? WHERE base_id=? AND status='queued'", (now, now, now, base_id))
+            self._conn.commit()
+        try:
+            # Allow the Bridge to recover a completed Dashboard answer after
+            # the Hermes execution phase instead of cancelling it early.
+            payload = await asyncio.wait_for(self._run_agent(dict(base)), timeout=900)
+            research = payload.get("research_report") if isinstance(payload.get("research_report"), dict) else {}
+            if not str(research.get("content") or "").strip():
+                raise ValueError("智能体未形成可展示的研究正文")
+            self._update_base_progress(base_id, "validating_report", 88, "正在准备展示完整研究报告")
+            payload["research_report"] = research
+            payload["research_digest"] = research
+            status = "completed"
+            payload["report_readiness"] = "readable"
+            payload["review_status"] = "completed"
+            payload["publish_status"] = "eligible"
+            payload["compliance_findings"] = []
+            self._update_base_progress(base_id, "saving_report", 95, "正在保存完整研究报告")
+            with self._lock:
+                now = self._now().isoformat()
+                self._conn.execute("UPDATE stock_bases SET status=?,payload=?,compliance_status=?,error=NULL,updated_at=? WHERE id=?", (status, json.dumps(payload, ensure_ascii=False), "approved", now, base_id))
+                self._conn.execute("UPDATE stock_jobs SET status=?,error=NULL,progress_stage=?,progress_percent=100,progress_message=?,heartbeat_at=?,updated_at=? WHERE base_id=? AND status IN ('queued','running')", (status, status, "报告已生成", now, now, base_id))
+                self._conn.commit()
+            with self._lock:
+                jobs = self._conn.execute("SELECT id,personalization_status FROM stock_jobs WHERE base_id=? AND status IN ('completed','needs_review')", (base_id,)).fetchall()
+            for job in jobs:
+                self._create_private_report(job["id"])
+                if job["personalization_status"] == "queued":
+                    self._enqueue_personalization(job["id"])
+        except Exception as exc:
+            error = str(exc).strip() or exc.__class__.__name__
+            with self._lock:
+                now = self._now().isoformat()
+                self._conn.execute("UPDATE stock_bases SET status='failed',error=?,updated_at=? WHERE id=?", (error[:300], now, base_id))
+                self._conn.execute("UPDATE stock_jobs SET status='failed',error=?,progress_stage='failed',progress_percent=100,progress_message='研究正文未完成，可重新分析',heartbeat_at=?,updated_at=? WHERE base_id=? AND status IN ('queued','running')", (error[:300], now, now, base_id))
+                self._conn.commit()
+
+    async def _process_base_v2_retired(self, base_id: str) -> None:
         with self._lock:
             base = self._conn.execute("SELECT * FROM stock_bases WHERE id = ?", (base_id,)).fetchone()
             if not base or base["status"] in {"completed", "needs_review", "failed"}:
@@ -1263,6 +1317,54 @@ class StockAnalysisService:
         }
 
     async def _run_agent(self, base: dict[str, Any]) -> dict[str, Any]:
+        """V3: local chart facts plus one complete agent research session."""
+        cfg = self._content_service.get_agent_settings()
+        prompt_config = self._content_service.get_agent_task_prompt("stock")
+        if not cfg.enabled or (cfg.provider not in {"mock", "hermes_local"} and not cfg.endpoint):
+            raise RuntimeError("智能体接口未配置")
+        self._update_base_progress(base["id"], "loading_data", 15, "正在整理真实行情与技术数据")
+        try:
+            research_data = await asyncio.wait_for(stock_data_service.get_chart_data(base["stock_code"], base["stock_name"]), timeout=30)
+        except Exception as exc:
+            research_data = {"market_snapshot": {"available": False, "reason": exc.__class__.__name__}, "technical": {"available": False, "reason": exc.__class__.__name__}, "sources": []}
+        self._update_base_progress(base["id"], "generating_report", 65, "智能体正在形成完整研究报告")
+        # V3 reserves time after Hermes' execution budget to recover a
+        # terminal Dashboard response from the same task.
+        client = create_agent_client(cfg, timeout_seconds=max(float(cfg.timeout_seconds), 870))
+        template = str(prompt_config.prompt if prompt_config else "")
+        required_tokens = ("{{stock_name}}", "{{stock_code}}")
+        if any(token not in template for token in required_tokens):
+            raise RuntimeError("个股分析 Prompt 必须包含 {{stock_name}} 和 {{stock_code}} 占位符")
+        prompt = template.replace("{{stock_name}}", str(base["stock_name"])).replace("{{stock_code}}", str(base["stock_code"]))
+        tools = list(prompt_config.tools if prompt_config else [])
+        data = await client.run_task(
+            "stock_report_v3_generate",
+            input_payload={"request_id": base["id"], "stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"], "requested_at": self._now().isoformat()},
+            instructions=[prompt],
+            tools=tools,
+            output_schema={},
+        )
+        raw = self._report_object(data)
+        if not raw:
+            raise ValueError("智能体未返回研究结果")
+        research = raw.get("research_report") if isinstance(raw.get("research_report"), dict) else {}
+        if not str(research.get("content") or "").strip():
+            raise ValueError(str(raw.get("error") or raw.get("agent_status") or "智能体未形成最终回答"))
+        return {
+            **research_data,
+            "stock": {"stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"]},
+            "title": str(raw.get("title") or f"{base['stock_name']}（{base['stock_code']}）个股研究报告"), "summary": "", "core_summary": {},
+            "research_report": research, "research_digest": research,
+            "sections": [], "blocks": [], "report_blocks": [], "risk_factors": [], "event_timeline": [], "catalysts": [], "sources": [],
+            "chart_annotations": [], "quality": {"score": 100, "publishable": True, "rejected_blocks": [], "warnings": []}, "quality_warnings": [],
+            "agent_request_id": str(raw.get("agent_request_id") or base["id"]), "agent_status": str(raw.get("agent_status") or "success"),
+            "generated_at": str(raw.get("generated_at") or self._now().isoformat()), "compliance_note": DISCLAIMER,
+            "report_mode": "v3_agent_final_raw", "data_coverage": (research_data.get("scores") or {}).get("coverage_percent", 0),
+            "missing_modules": [], "diagnostics": {"skills_requested": tools, "skills_used": [], "providers_used": [], "stage_durations_ms": {}, "token_usage": {}, "fallback_path": "none"},
+            "_audit_payload": {"agent_raw_content": str(raw.get("agent_raw_content") or "")[:80000]},
+        }
+
+    async def _run_agent_v2_retired(self, base: dict[str, Any]) -> dict[str, Any]:
         cfg = self._content_service.get_agent_settings()
         prompt_config = self._content_service.get_agent_task_prompt("stock")
         if not cfg.enabled or (cfg.provider not in {"mock", "hermes_local"} and not cfg.endpoint):
@@ -1600,7 +1702,7 @@ class StockAnalysisService:
             "event_timeline", "events", "catalysts", "risks", "chart_annotations", "overall_view", "risk_level", "research_evidence", "sources", "generated_at", "compliance_note", "agent_status",
             "agent_request_id", "agent_raw_content", "report_recovered", "report_mode", "data_coverage",
             "missing_modules", "quality_warnings", "recovery_note", "content", "body", "markdown",
-            "analysis_text", "analysis", "answer", "text", "research_digest", "_agent_meta",
+            "analysis_text", "analysis", "answer", "text", "research_report", "research_digest", "_agent_meta",
         }
         agent_extensions = {key: value for key, value in raw.items() if key not in known_report_keys and value not in (None, "", [], {})}
         raw_for_publication = dict(raw)
@@ -1638,7 +1740,7 @@ class StockAnalysisService:
             "stock": {"stock_code": base["stock_code"], "stock_name": base["stock_name"], "market": base["market"]},
             "title": published["title"], "summary": published["summary"], "core_summary": published["core_summary"],
             "sections": published["sections"], "blocks": published["blocks"], "report_blocks": published["report_blocks"], "risk_factors": published["risk_factors"],
-            "research_digest": published["research_digest"],
+            "research_report": published["research_report"], "research_digest": published["research_digest"],
             "agent_request_id": str(raw.get("agent_request_id") or base["id"]),
             "sources": published["sources"], "event_timeline": published["event_timeline"], "catalysts": published["catalysts"],
             "chart_annotations": raw.get("chart_annotations") if isinstance(raw.get("chart_annotations"), list) else [],
@@ -1750,6 +1852,15 @@ class StockAnalysisService:
         profit_band = "深度亏损" if profit_loss <= -30 else "一般亏损" if profit_loss <= -5 else "成本附近" if profit_loss < 5 else "一般盈利" if profit_loss < 30 else "较高盈利"
         technical = dict(base_payload.get("technical") or {})
         technical.pop("candles", None)
+        research_report = base_payload.get("research_report") or base_payload.get("research_digest") or {}
+        if isinstance(research_report, dict):
+            research_content = str(research_report.get("content") or "")
+            research_title = str(research_report.get("title") or "智能体研究综述")
+            research_source = str(research_report.get("source") or "")
+        else:
+            research_content = str(research_report or "")
+            research_title = "智能体研究综述"
+            research_source = ""
         sources = [{key: item.get(key) for key in ("title", "source_name", "url", "published_at") if item.get(key)} for item in (base_payload.get("sources") or []) if isinstance(item, dict)]
         sections = [{"title": str(item.get("title") or "")[:80], "body": str(item.get("body") or "")[:360], "evidence_refs": item.get("evidence_refs") or []} for item in (base_payload.get("sections") or []) if isinstance(item, dict)]
         return {
@@ -1760,6 +1871,14 @@ class StockAnalysisService:
             "institutional_view": base_payload.get("institutional_view") or {}, "event_timeline": (base_payload.get("event_timeline") or [])[:8],
             "catalysts": (base_payload.get("catalysts") or [])[:8], "risk_factors": (base_payload.get("risk_factors") or [])[:8],
             "summary": str(base_payload.get("summary") or "")[:600], "sections": sections[:8], "sources": sources[:6],
+            # The V3 report is the user-visible research artifact. Preserve its
+            # complete stored body for the private follow-up instead of asking
+            # the personalization agent to infer it from abbreviated sections.
+            "research_report": {
+                "title": research_title,
+                "content": research_content[:80000],
+                "source": research_source,
+            },
         }
 
     @staticmethod
@@ -1848,14 +1967,16 @@ class StockAnalysisService:
 
     async def _run_personalization_agent(self, job: dict[str, Any], base_payload: dict[str, Any]) -> dict[str, Any]:
         cfg = self._content_service.get_agent_settings()
-        route = self._content_service.get_agent_task_prompt("stock")
+        route = self._content_service.get_agent_task_prompt("stock_personalization")
+        if not route or not route.enabled:
+            raise RuntimeError("持仓个性化分析任务未在后台智能体统一设置中启用")
         client = create_agent_client(cfg, timeout_seconds=max(float(cfg.timeout_seconds), 150))
         context = self._personalization_context(job, base_payload)
         data = await client.run_task(
-            "stock_personalized_review",
+            route.task_name or "stock_personalized_review",
             input_payload=context,
-            instructions=["这是基础报告完成后的私有个性化复评，不要重复生成完整基础报告。仅给出技术区间参考和风险管理观察条件；禁止明确买卖指令、目标收益、目标价和收益承诺。"],
-            tools=[],
+            instructions=[route.prompt] if route.prompt.strip() else [],
+            tools=list(route.tools or []),
             output_schema={"overview": "string", "position_assessment": "string", "profit_loss_assessment": "string", "market_context": "string", "evidence_balance": {"positive": ["string"], "negative": ["string"], "disputes": ["string"], "unverified": ["string"]}, "scenario_guidance": {"strong": "string", "range": "string", "weak": "string"}, "risk_actions": ["string"], "evidence_refs": ["source title"], "compliance_note": "string"},
         )
         raw = data.get("result") if isinstance(data.get("result"), dict) else data

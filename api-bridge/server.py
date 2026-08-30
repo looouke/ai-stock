@@ -468,23 +468,25 @@ def extract_stock_research_digest(data, stock_name, stock_code, source="agent_fi
     """Preserve a final research memo without ever treating tool output as public prose."""
     if not isinstance(data, dict):
         return None
-    value = data.get("research_digest")
+    value = data.get("research_report") or data.get("research_digest")
     if isinstance(value, dict):
         content = value.get("content") or value.get("body") or value.get("markdown") or value.get("text")
     elif isinstance(value, str):
         content = value
     else:
         content = next((data.get(key) for key in ("content", "analysis", "markdown", "report_text", "analysis_text", "answer", "text") if isinstance(data.get(key), str) and len(data.get(key).strip()) >= 160), "")
-    content = safe_text(content, 18000).strip()
-    if len(content) < 160:
+    content = safe_text(content, 24000).strip()
+    # A concise final memo can still be complete. The API quality gate uses
+    # the same 80-character minimum after paragraph-level cleanup.
+    if len(content) < 80:
         return None
-    if re.search(r"<\s*(?:hermes_tool_evidence|untrusted_tool_result)|SKILL\.md|返回数据结构|retrieved_entities|/v1/rag-entity-retrieve|JSON\s*Schema|API\s*Bridge|registered\s+tasks|股票论坛|股吧|相关搜索", content, re.I | re.S):
-        return None
+    # Paragraph-level publication filtering in the API removes isolated
+    # transport noise. Do not discard an otherwise complete final report here.
     if stock_name not in content and stock_code not in content and not re.search(r"股价|营收|利润|估值|公告|行业|技术|风险|机构|资金", content, re.I):
         return None
     refs = value.get("evidence_refs") if isinstance(value, dict) else []
     return {
-        "title": safe_text(value.get("title") if isinstance(value, dict) else "研究综述", 80) or "研究综述",
+        "title": safe_text(value.get("title") if isinstance(value, dict) else "智能体研究综述", 80) or "智能体研究综述",
         "content": content,
         "source": source,
         "confidence": "partial" if source != "agent_final" else "supported",
@@ -901,6 +903,7 @@ def hermes_dashboard_final_text(started_at, wait_seconds=0, include_tool_evidenc
                         return content
                     if any(key in payload for key in (
                         "sections", "market_open", "answer", "overview", "core_summary", "blocks",
+                        "research_report", "research_digest",
                         "market_snapshot", "company_profile", "fundamentals", "capital_flow",
                         "institutional_view", "event_timeline",
                     )):
@@ -921,6 +924,48 @@ def hermes_dashboard_final_text(started_at, wait_seconds=0, include_tool_evidenc
     return ""
 
 
+def hermes_dashboard_session_id(started_at):
+    """Return the Bridge CLI session ID created by this invocation."""
+    try:
+        base_url = os.environ.get("HERMES_DASHBOARD_URL", "http://127.0.0.1:9119").rstrip("/")
+        with urllib.request.urlopen(f"{base_url}/", timeout=5) as response:
+            page = response.read().decode("utf-8", errors="replace")
+        token_match = re.search(r'__HERMES_SESSION_TOKEN__="([^"]+)"', page)
+        headers = {"X-Hermes-Session-Token": token_match.group(1)} if token_match else {}
+        request = urllib.request.Request(f"{base_url}/api/sessions?limit=12&offset=0&order=created", headers=headers)
+        with urllib.request.urlopen(request, timeout=8) as response:
+            sessions = json.loads(response.read().decode("utf-8", errors="replace")).get("sessions") or []
+        candidates = [
+            item for item in sessions
+            if isinstance(item, dict)
+            and str(item.get("source") or "").lower() == "cli"
+            and float(item.get("started_at") or 0) >= started_at - 2
+        ]
+        bridge_sessions = [
+            item for item in candidates
+            if "api-bridge" in str(item.get("cwd") or "").replace("\\", "/").lower()
+        ]
+        latest = max(bridge_sessions or candidates, key=lambda item: float(item.get("started_at") or 0), default={})
+        return str(latest.get("id") or "").strip()
+    except Exception:
+        return ""
+
+
+def resume_hermes_session_for_final(command, session_id, timeout=120, reasoning=None):
+    """Continue the existing session with the same neutral nudge as the UI."""
+    if not session_id:
+        return ""
+    resume_command = [*command]
+    if reasoning:
+        resume_command.extend(["--reasoning", str(reasoning)])
+    resume_command.extend(["--resume", session_id, "--oneshot", "?"])
+    try:
+        proc = subprocess.run(resume_command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        return str(proc.stdout or "").strip()
+    except Exception:
+        return ""
+
+
 def run_picoclaw_agent_json(
     prompt,
     timeout=90,
@@ -933,6 +978,8 @@ def run_picoclaw_agent_json(
     reasoning=None,
     timeout_recovery_wait_seconds=12,
     final_recovery_wait_seconds=None,
+    preserve_prompt=False,
+    resume_stalled_session=False,
 ):
     """Call Hermes or a compatible PicoClaw/LLM command and extract strict JSON.
 
@@ -952,7 +999,7 @@ def run_picoclaw_agent_json(
             return data, status, raw
         return data, status
 
-    if len(prompt) > 16000:
+    if len(prompt) > 16000 and not preserve_prompt:
         # Preserve the output contract at the end. A head-only truncation can
         # remove the JSON schema and leave the agent with research but no
         # reliable serialization instructions.
@@ -983,6 +1030,7 @@ def run_picoclaw_agent_json(
                     command[0] = fallback
                 else:
                     raise FileNotFoundError(f"Hermes executable not found: {executable}")
+            resume_command = list(command)
             skills = hermes_skill_names(tools)
             # Passing Chinese text as a Windows `wsl.exe` argument corrupts it
             # on some host locale combinations. Keep the Windows command line
@@ -1062,6 +1110,28 @@ def run_picoclaw_agent_json(
             data = extract_json_object(session_output)
             if data:
                 return result(data, "hermes_dashboard_recovered_after_timeout", session_output)
+            if resume_stalled_session and not session_output and not recover_tool_evidence:
+                session_id = hermes_dashboard_session_id(started_at)
+                resumed_output = resume_hermes_session_for_final(
+                    resume_command, session_id, timeout=120, reasoning=reasoning,
+                )
+                resumed_data = extract_json_object(resumed_output)
+                if resumed_data:
+                    return result(resumed_data, "hermes_dashboard_resumed", resumed_output)
+                if resumed_output:
+                    return result({}, "hermes_dashboard_text_resumed", resumed_output)
+                session_output = hermes_dashboard_final_text(started_at, wait_seconds=45)
+                data = extract_json_object(session_output)
+                if data:
+                    return result(data, "hermes_dashboard_recovered_after_resume", session_output)
+                if session_output:
+                    return result({}, "hermes_dashboard_text_recovered_after_resume", session_output)
+            # V3 accepts the terminal assistant response as the report body.
+            # A Markdown answer is valid even though generic handlers expect
+            # JSON, so retain it rather than reducing a completed session to
+            # `hermes_timeout`.
+            if session_output and not recover_tool_evidence:
+                return result({}, "hermes_dashboard_text_recovered_after_timeout", session_output)
             # Calendar collection can intentionally recover from the direct
             # web-search evidence even when Hermes has not reached its final
             # JSON turn. Keep the raw blocks for the task-specific normalizer.
@@ -2660,11 +2730,11 @@ def handle_stock_report_v2_generate(req):
 规则：不得复述工具原文、技能说明或接口字段。某字段仍缺失时只在确实影响结论的位置简短说明“数据暂未接入”，不要为缺失主题创建空区块。每项来自工具的新事实须同时写入 evidence，标注来源、时点、可信度及是否为直接链接。
 不得编造点位、财务、资金、评级、发布时间或 URL。数据缺失写“数据暂未接入/待验证”，不要用新闻推算数值。来源如能取得，优先提供 1-5 条可直接访问的公告、文章或 PDF URL；无法取得时返回空数组并标记 source_insufficient，不要为了凑数量编造链接或反复检索。搜索结果页不能作为来源。不得给出确定性买卖指令、收益承诺或目标收益。
 
-以信息完整、可核验和对用户有用为优先，按证据实际组织 4 至 10 个动态研究区块；没有有效证据的主题不创建空区块。优先覆盖公司定位与行业位置、消息事件、基本面估值、技术量价、资金或机构、行业比较、催化剂风险、新闻信息舆情。区块 type 可选 narrative、metrics、table、timeline、comparison、risk、watchlist；每个区块包含 title、content、fact_items、analysis_items、pending_items、evidence_refs、confidence。每个区块尽量区分“事实：”“判断：”“待验证：”。summary 用 3-5 句概括核心结论；risks 返回 3-5 条具体风险观察项；sources 返回实际取得的直接来源，按证据质量排序。
+以信息完整、可核验和对用户有用为优先，形成一篇完整、可读的中文研究正文，章节由证据自行组织，优先覆盖公司定位与行业位置、消息事件、基本面估值、技术量价、资金或机构、行业比较、催化剂风险。正文中尽量区分“事实：”“判断：”“待验证：”。可同时返回少量 blocks 供后台兼容，但研究正文是主要交付物。summary 用 3-5 句概括核心结论；risks 返回 3-5 条具体风险观察项；sources 返回实际取得的直接来源，按证据质量排序。
 
 core_summary 单独返回：overall_view 只能是偏积极/中性/偏谨慎/证据不足；conclusion 用 3-5 句综合概括股票当前基本情况，包括但不限于消息面、技术面、基本面和主要风险；news_view、technical_view、fundamental_view 分别说明依据；risk_level 只能是低/中/较高/证据不足；conditional_guidance 使用“若……则应优先评估……”“可关注……能否确认”等条件式语言；evidence_refs 引用来源标题。不得给出买卖、具体仓位、止损价、网站目标价或收益承诺。
 
-不要输出工具调用过程、技能说明、搜索结果列表、搜索建议、论坛内容、网页导航或检索失败细节。最终必须直接回传一个完整 JSON 对象，不要 Markdown。不得把完整报告写入本地文件，不得只回复完成状态。字段：title、summary、overall_view、risk_level、blocks、events、catalysts、risks、sources（title/source_name/url/published_at）、chart_annotations、compliance_note。"""
+不要输出工具调用过程、技能说明、搜索结果列表、搜索建议、论坛内容、网页导航或检索失败细节。最终必须直接回传一个完整 JSON 对象；其中 research_report 是完整的中文 Markdown 或纯文本正文，可以使用标题、段落、列表、引用和简洁表格。不得把完整报告写入本地文件，不得只回复完成状态。字段：title、summary、overall_view、risk_level、research_report、blocks、events、catalysts、risks、sources（title/source_name/url/published_at）、chart_annotations、compliance_note。"""
     ai_data, agent_status, raw_agent_output = run_picoclaw_agent_json(
         prompt,
         # Keep the Bridge response inside the website client's request budget.
@@ -2721,11 +2791,14 @@ core_summary 单独返回：overall_view 只能是偏积极/中性/偏谨慎/证
             ai_data = {}
         else:
             ai_data["sources"] = normalize_report_sources(ai_data)
-            if not ai_data.get("research_digest"):
+            if not ai_data.get("research_report") and not ai_data.get("research_digest"):
                 digest_source = "dashboard_recovery" if ai_data.get("status") == "agent_recovered" else "agent_final"
                 digest = extract_stock_research_digest(ai_data, stock_name, stock_code, digest_source)
                 if digest:
+                    ai_data["research_report"] = digest
                     ai_data["research_digest"] = digest
+            elif ai_data.get("research_report") and not ai_data.get("research_digest"):
+                ai_data["research_digest"] = ai_data["research_report"]
     if isinstance(ai_data, dict) and ai_data:
         if len(ai_data["sources"]) < 2:
             ai_data["status"] = "source_insufficient"
@@ -2747,6 +2820,58 @@ core_summary 单独返回：overall_view 只能是偏积极/中性/偏谨慎/证
     return fallback
 
 
+def handle_stock_report_v3_generate(req):
+    """V3 base report: preserve the terminal assistant answer verbatim."""
+    stock_code = input_value(req, "stock_code", input_value(req, "stock", ""))
+    stock_name = input_value(req, "stock_name", stock_code or "个股")
+    instructions = req.get("instructions") or []
+    admin_prompt = "\n".join(str(item) for item in instructions if str(item).strip()) if isinstance(instructions, list) else str(instructions)
+    prompt = admin_prompt.strip()
+    if not prompt:
+        return {"error": "未配置个股分析 Prompt", "agent_status": "prompt_missing"}
+    data, agent_status, raw_output = run_picoclaw_agent_json(
+        prompt,
+        # A complete single-session memo can need the full research window.
+        # Dashboard recovery below handles the same task after this limit.
+        # Hermes needs a little longer than the target research window to
+        # complete its own final-summary turn after tool calls. Cutting the
+        # CLI at three minutes was terminating that turn despite the
+        # Dashboard session already holding the gathered research.
+        timeout=configured_timeout("STOCK_REPORT_V3_TIMEOUT_SECONDS", 720, minimum=120, maximum=900),
+        tools=req.get("tools"),
+        include_raw=True,
+        # This is Hermes' execution budget, not model-facing instruction
+        # text. It makes the agent request its built-in final summary before
+        # an unbounded series of additional tool calls consumes the task.
+        max_iterations=8,
+        recover_tool_evidence=False,
+        timeout_recovery_wait_seconds=120,
+        # Hermes can persist the completed report to its dashboard shortly
+        # after the local one-shot command returns. This is recovery of the
+        # same task, not a second agent invocation.
+        final_recovery_wait_seconds=30,
+        safe_mode=False,
+        reasoning="low",
+        # V3's administrator text is the complete model prompt. Do not apply
+        # the generic JSON-contract truncation used by structured handlers.
+        preserve_prompt=True,
+        resume_stalled_session=True,
+    )
+    terminal_text = str(raw_output or "").strip()
+    failed_statuses = {"hermes_timeout", "hermes_tool_evidence_after_timeout", "no_agent_command", "prompt_missing"}
+    if not terminal_text or agent_status in failed_statuses or agent_status.startswith(("hermes_error:", "hermes_nonzero:")):
+        return {"error": agent_status or "智能体未形成最终回答", "agent_status": agent_status, "agent_raw_content": terminal_text[:80000]}
+    report = {"title": "智能体研究综述", "content": terminal_text, "source": "agent_final_raw", "confidence": "agent_final"}
+    return {
+        "title": f"{stock_name}（{stock_code}）个股研究报告",
+        "research_report": report,
+        "research_digest": report,
+        "agent_status": agent_status,
+        "agent_raw_content": terminal_text[:80000],
+        "generated_at": now_str(),
+    }
+
+
 def handle_stock_master_review(req):
     """Generate a master review from an existing stock report without new searches."""
     payload = req.get("input") or {}
@@ -2761,8 +2886,8 @@ def handle_stock_master_review(req):
 建议优先参考的 skill：{skill_name or '由智能体自主选择'}
 后台配置的点评要求：{prompt_profile or '结合公司质量、估值、技术位置、风险与证据强弱进行客观点评'}
 
-基础报告证据：
-{json.dumps(report, ensure_ascii=False, separators=(',', ':'))[:12000]}
+基础报告证据（其中 research_report.content 为完整个股研究报告，必须完整阅读后再点评）：
+{json.dumps(report, ensure_ascii=False, separators=(',', ':'))}
 
 优先使用指定的大师 skill：{skill_name or '由智能体自主选择'}。读取 skill 主文件后应立即形成针对本报告的点评；不要读取其 examples、templates、references 或其他关联文件，不要进行网页检索。若该 skill 当前不可用，请以其公开可理解的投资研究框架完成点评，并标记为 framework fallback；不要改用其他人物的 skill，也不要输出任何 SKILL.md、技能元数据、技能安装说明或技能使用说明。最终内容必须是针对这份基础报告的股票点评。不要重新搜索，不要编造缺失数据。缺失模块明确写“数据暂未接入”。禁止直接买入/卖出指令、目标价、止损价、收益承诺和具体调仓比例。请保留完整、有价值的分析内容，不要为了简短而省略重要依据。可以使用自定义章节和 Markdown。
 
@@ -2775,6 +2900,10 @@ def handle_stock_master_review(req):
         max_iterations=5,
         recover_tool_evidence=True,
         force_skills=True,
+        # V3 reports are long-form Markdown. Do not apply the generic prompt
+        # compaction here, otherwise the master only receives a partial base
+        # analysis and its framework commentary loses critical context.
+        preserve_prompt=True,
     )
     def is_skill_document(value):
         text = str(value or "")
@@ -2831,10 +2960,16 @@ def handle_stock_master_review(req):
 def handle_stock_personalized_review(req):
     """Generate a private, risk-management-only review from verified inputs."""
     payload = req.get("input") or {}
-    stock = payload.get("stock") or {}
-    position = payload.get("position_percent", 0)
-    profit_loss = payload.get("profit_loss_percent", 0)
+    instructions = req.get("instructions") or []
+    if isinstance(instructions, list):
+        admin_prompt = "\n".join(str(item).strip() for item in instructions if str(item).strip())
+    else:
+        admin_prompt = str(instructions or "").strip()
+    suggested_tools = [str(item).strip() for item in (req.get("tools") or []) if str(item).strip()]
     prompt = f"""你是审慎的 A 股财经研究专家。只基于下面的已验证基础报告和用户本次参数，生成私有持仓风险决策支持；禁止重新搜索或调用任何工具。
+
+管理员复评要求：
+{admin_prompt or "结合完整基础报告、用户仓位和盈亏，生成私有风险观察。"}
 
 已验证输入：{json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}
 
@@ -2844,7 +2979,15 @@ def handle_stock_personalized_review(req):
 
 evidence_refs 只能引用输入 sources 或 sections 中已有的来源标题；无有效来源时写明证据不足。最终只输出一个 JSON 对象：
 {{"overview":"string","position_assessment":"string","profit_loss_assessment":"string","market_context":"string","evidence_balance":{{"positive":["string"],"negative":["string"],"disputes":["string"],"unverified":["string"]}},"scenario_guidance":{{"strong":"string","range":"string","weak":"string"}},"risk_actions":["string"],"evidence_refs":["source title"],"compliance_note":"string"}}"""
-    data, status = run_picoclaw_agent_json(prompt, timeout=configured_timeout("STOCK_PERSONALIZED_TIMEOUT_SECONDS", 150), tools=None)
+    data, status = run_picoclaw_agent_json(
+        prompt,
+        timeout=configured_timeout("STOCK_PERSONALIZED_TIMEOUT_SECONDS", 150),
+        tools=suggested_tools,
+        # The route is configured by the administrator.  Resolve its known
+        # Hermes skill IDs here so a configured research framework is actually
+        # available to this private follow-up task.
+        force_skills=bool(suggested_tools),
+    )
     if isinstance(data, dict) and data:
         data.setdefault("agent_status", status)
         data.setdefault("compliance_note", "仅供参考，不构成投资建议。")
@@ -2985,8 +3128,7 @@ TASK_REGISTRY = {
     "market_brief_generate": handle_market_brief_generate,
     "market_report_generate": handle_market_report_generate,
     "stock_brief_generate": handle_stock_brief_generate,
-    "stock_data_collect": handle_stock_data_collect,
-    "stock_report_v2_generate": handle_stock_report_v2_generate,
+    "stock_report_v3_generate": handle_stock_report_v3_generate,
     "stock_master_review": handle_stock_master_review,
     "stock_personalized_review": handle_stock_personalized_review,
     "question_answer_generate": handle_question_answer_generate,

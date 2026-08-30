@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>管理员后台 - 智研股票</title>
-    <link rel="stylesheet" href="./styles.css?v=20260804-market-activity-1" />
+    <link rel="stylesheet" href="./styles.css?v=20260830-site-notices-1" />
     <style>body.admin-pending main { display: none; }</style>
   </head>
   <body class="admin-pending">
@@ -46,6 +46,7 @@
             <button class="active" type="button" data-admin-view="agent">智能体管理</button>
             <button type="button" data-admin-view="masters">大师点评</button>
             <p class="admin-nav-group">内容运营</p>
+            <button type="button" data-admin-view="notices">网站公告</button>
             <button type="button" data-admin-view="calendar">财经日历</button>
             <button type="button" data-admin-view="market">大盘分析</button>
             <button type="button" data-admin-view="stock">个股分析</button>
@@ -561,6 +562,20 @@
             <div id="adminMarketActivityList" class="market-activity-admin-list" aria-live="polite">正在读取活动记录。</div>
           </section>
 
+          <section id="noticeAdmin" class="admin-panel muted-panel" data-admin-section="notices">
+            <div class="section-head">
+              <div><p class="section-kicker">Site Notices</p><h2>网站公告</h2><p>公告仅在上架后向所有访客展示，可随时编辑、下架或删除。</p></div>
+              <span id="adminNoticeStatus" class="status-badge">待加载</span>
+            </div>
+            <form id="noticeCreateForm" class="notice-create-form">
+              <label>公告标题<input id="noticeCreateTitle" type="text" maxlength="120" required placeholder="例如：系统维护通知" /></label>
+              <label>简短摘要<input id="noticeCreateSummary" type="text" maxlength="300" placeholder="首页公告栏摘要" /></label>
+              <label>公告正文<textarea id="noticeCreateBody" rows="4" maxlength="8000" required placeholder="支持多段文字，将在首页完整展示。"></textarea></label>
+              <div class="admin-actions"><button type="submit">新建公告</button></div>
+            </form>
+            <div id="adminNoticeList" class="notice-admin-list" aria-live="polite"></div>
+          </section>
+
           <section id="auditSettings" class="admin-panel muted-panel" data-admin-section="system">
             <p class="section-kicker">Auto Review</p>
             <h2>自动审核规则</h2>
@@ -580,6 +595,6 @@
       </footer>
     </main>
 
-    <script src="./admin.js?v=20260825-api-8101-1"></script>
+    <script src="./admin.js?v=20260830-site-notices-1"></script>
   </body>
 </html>

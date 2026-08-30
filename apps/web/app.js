@@ -131,6 +131,33 @@
     }
   }
 
+  async function initSiteNotices() {
+    const section = document.getElementById("siteNotices");
+    const list = document.getElementById("siteNoticeList");
+    if (!section || !list) return;
+    try {
+      const data = await fetchJson(`${API_BASE}/admin/notices`);
+      const items = Array.isArray(data?.items) ? data.items : [];
+      section.hidden = items.length === 0;
+      if (!items.length) return;
+      const item = items[0];
+      const summary = String(item.summary || "").trim();
+      const body = String(item.body || "").trim();
+      const preview = summary || item.title || body.slice(0, 80) || "查看网站最新公告";
+      const publishedAt = String(item.published_at || "").replace("T", " ").slice(0, 16);
+      list.innerHTML = `<button class="site-notice-trigger" type="button" aria-expanded="false"><span>公告：</span><strong>${escapeHtml(preview)}</strong><b aria-hidden="true">›</b></button><section class="site-notice-detail" hidden><header><h2>${escapeHtml(item.title || "网站公告")}</h2>${publishedAt ? `<time>${escapeHtml(publishedAt)}</time>` : ""}</header><div>${escapeHtml(body || summary).replace(/\n/g, "<br>")}</div></section>`;
+      const trigger = list.querySelector(".site-notice-trigger");
+      const detail = list.querySelector(".site-notice-detail");
+      trigger?.addEventListener("click", () => {
+        const expanded = trigger.getAttribute("aria-expanded") === "true";
+        trigger.setAttribute("aria-expanded", String(!expanded));
+        if (detail) detail.hidden = expanded;
+      });
+    } catch (error) {
+      section.hidden = true;
+    }
+  }
+
   function normalizeEvent(event) {
     return {
       time: event.time || "--:--",
@@ -421,33 +448,62 @@
       ? `ask-history-answer-slot ask-answer ask-history-answer-panel answer-state-${state}`
       : `ask-answer member-ask-answer answer-state-${state}`;
     if (state === "loading") {
-      target.innerHTML = '<div class="answer-loading"><span></span><p>\u667a\u80fd\u4f53\u6b63\u5728\u68c0\u7d22\u5e76\u6574\u7406\u516c\u5f00\u4fe1\u606f...</p></div>';
+      target.innerHTML = '<div class="answer-loading"><span></span><p>智能体正在检索并整理公开信息...</p></div>';
       return;
     }
     if (state === "error") {
-      target.innerHTML = `<div class="answer-error"><strong>\u672c\u6b21\u95ee\u7b54\u672a\u5b8c\u6210</strong><p>${escapeHtml(String(content || "\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"))}</p></div>`;
+      target.innerHTML = `<div class="answer-error"><strong>本次问答未完成</strong><p>${escapeHtml(String(content || "请稍后重试。"))}</p></div>`;
       return;
     }
     const text = String(content || "").replace(/\r/g, "").trim();
     if (!text) { target.hidden = true; return; }
     const normalized = text
-      .replace(/([\u3002\uff1b])\s*(?=\d{1,2}[.\u3001]\s*)/g, "$1\n")
-      .replace(/([\u3002\uff1b])\s*(?=[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+[\u3001.]\s*)/g, "$1\n");
+      .replace(/([。；])\s*(?=\d{1,2}[.、]\s*)/g, "$1\n")
+      .replace(/([。；])\s*(?=[一二三四五六七八九十]+[、.]\s*)/g, "$1\n");
     const lines = normalized.split(/\n+/).map((line) => line.trim()).filter(Boolean);
-    const isListItem = (line) => /^(?:\d{1,2}[.\u3001]|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+[\u3001.]|[-\u2022])\s*/.test(line);
-    const isHeading = (line) => /^(?:\u6838\u5fc3\u7ed3\u8bba|\u7ed3\u8bba|\u903b\u8f91|\u5173\u6ce8|\u98ce\u9669|\u50ac\u5316|\u5f85\u9a8c\u8bc1|\u5efa\u8bae)[\uff1a:]/.test(line);
-    const first = lines.find((line) => !isListItem(line) && !isHeading(line)) || lines[0];
+    const isListItem = (line) => /^(?:\d{1,2}[.、]|[一二三四五六七八九十]+[、.]|[-•*])\s*/.test(line);
+    const stripListMarker = (line) => line.replace(/^(?:\d{1,2}[.、]|[一二三四五六七八九十]+[、.]|[-•*])\s*/, "");
+    const cleanTitle = (value) => value.replace(/^#+\s*/, "").replace(/^\*\*|\*\*$/g, "").trim();
+    const headingInfo = (line) => {
+      const markdown = line.match(/^#{1,6}\s+(.+)$/);
+      if (markdown) return { title: cleanTitle(markdown[1]), body: "" };
+      const labeled = line.match(/^(?:\*\*)?([一-龥A-Za-z0-9]{2,18})(?:\*\*)?[:：](.+)$/);
+      const known = /^(?:核心结论|结论|要点|分析|背景|影响|关注|风险(?:提示)?|催化|待验证|情景|观察|逻辑|估值|技术面|基本面|消息面|建议|对策|来源)$/;
+      if (labeled && known.test(cleanTitle(labeled[1]))) return { title: cleanTitle(labeled[1]), body: labeled[2].trim() };
+      return null;
+    };
+    const formatInline = (value) => escapeHtml(value)
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, "<code>$1</code>");
+    const openingHeading = headingInfo(lines[0] || "");
+    const leadFromConclusion = openingHeading && /^(?:核心结论|结论)$/.test(openingHeading.title) && openingHeading.body;
+    const firstIndex = leadFromConclusion ? 0 : lines.findIndex((line) => !isListItem(line) && !headingInfo(line));
+    const first = leadFromConclusion || (firstIndex >= 0 ? lines[firstIndex] : lines[0]);
     const groups = [];
-    let current = { title: "", paragraphs: [], items: [] };
-    const flush = () => { if (current.title || current.paragraphs.length || current.items.length) groups.push(current); current = { title: "", paragraphs: [], items: [] }; };
-    lines.slice(lines.indexOf(first) + 1).forEach((line) => {
-      if (isHeading(line)) { flush(); current.title = line.replace(/[\uff1a:].*$/, ""); }
-      else if (isListItem(line)) current.items.push(line.replace(/^(?:\d{1,2}[.\u3001]|[\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341]+[\u3001.]|[-\u2022])\s*/, ""));
-      else current.paragraphs.push(line);
+    let current = { title: "", paragraphs: [], items: [], ordered: false };
+    const flush = () => { if (current.title || current.paragraphs.length || current.items.length) groups.push(current); current = { title: "", paragraphs: [], items: [], ordered: false }; };
+    lines.forEach((line, index) => {
+      if (index === firstIndex) return;
+      const heading = headingInfo(line);
+      if (heading) {
+        flush();
+        current.title = heading.title;
+        if (heading.body) {
+          if (/^(?:要点|风险提示)$/.test(heading.title)) current.items.push(...heading.body.split(/[；;]\s*/).filter(Boolean));
+          else current.paragraphs.push(heading.body);
+        }
+      } else if (isListItem(line)) {
+        current.items.push(stripListMarker(line));
+        current.ordered = current.ordered || /^\d{1,2}[.、]/.test(line);
+      } else current.paragraphs.push(line);
     });
     flush();
-    const groupHtml = groups.map((group) => `<section class="answer-group">${group.title ? `<h4>${escapeHtml(group.title)}</h4>` : ""}${group.paragraphs.map((item) => `<p>${escapeHtml(item)}</p>`).join("")}${group.items.length ? `<ol>${group.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ol>` : ""}</section>`).join("");
-    target.innerHTML = `<header class="answer-header"><span>\u7814\u7a76\u7b54\u590d</span></header><div class="answer-lead">${escapeHtml(first)}</div><div class="answer-content">${groupHtml || `<p>${escapeHtml(text)}</p>`}</div><footer>\u57fa\u4e8e\u516c\u5f00\u4fe1\u606f\u7684\u7814\u7a76\u8f85\u52a9\uff0c\u4ec5\u4f9b\u53c2\u8003\uff0c\u4e0d\u6784\u6210\u6295\u8d44\u5efa\u8bae\u3002</footer>`;
+    const groupHtml = groups.map((group) => {
+      const tone = /风险|待验证|不确定/.test(group.title) ? " answer-group--risk" : /结论|要点|关注|观察/.test(group.title) ? " answer-group--focus" : "";
+      const listTag = group.ordered ? "ol" : "ul";
+      return `<section class="answer-group${tone}">${group.title ? `<h4>${formatInline(group.title)}</h4>` : ""}${group.paragraphs.map((item) => `<p>${formatInline(item)}</p>`).join("")}${group.items.length ? `<${listTag}>${group.items.map((item) => `<li>${formatInline(item)}</li>`).join("")}</${listTag}>` : ""}</section>`;
+    }).join("");
+    target.innerHTML = `<header class="answer-header"><span>研究答复</span></header><div class="answer-lead"><span>核心判断</span><p>${formatInline(first)}</p></div><div class="answer-content">${groupHtml || `<section class="answer-group"><p>${formatInline(text)}</p></section>`}</div><footer>基于公开信息的研究辅助，仅供参考，不构成投资建议。</footer>`;
   }
 
   function setAuthMessage(id, text, kind = "") {
@@ -958,7 +1014,18 @@
       : (Array.isArray(report.report_blocks) && report.report_blocks.length ? report.report_blocks : (report.sections || []).map((item) => ({ ...item, type: "narrative", content: item.body })));
     const sourceNames = new Set((report.sources || []).map((item) => item.title).filter(Boolean));
     const scalar = (value) => value === null || value === undefined || value === "" ? "--" : String(value);
-    const markdownHtml = (value) => escapeHtml(String(value || ""))
+    const markdownHtml = (value) => {
+      const tables = [];
+      const source = String(value || "").replace(/(?:^|\n)(\|[^\n]+\|\n\|[\s:|-]+\|\n(?:\|[^\n]+\|(?:\n|$))+)/g, (match, tableText) => {
+        const rows = tableText.trim().split("\n").filter((line, index) => index !== 1).map((line) => line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => escapeHtml(cell.trim())));
+        if (rows.length < 2 || !rows[0].length) return match;
+        const [head, ...body] = rows;
+        const html = `<div class="research-table-wrap"><table><thead><tr>${head.map((cell) => `<th>${cell}</th>`).join("")}</tr></thead><tbody>${body.map((row) => `<tr>${head.map((_, index) => `<td>${row[index] || ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+        const token = `@@RESEARCH_TABLE_${tables.length}@@`;
+        tables.push([token, html]);
+        return `\n${token}\n`;
+      });
+      let html = escapeHtml(source)
       .replace(/^####\s+(.+)$/gm, '<h6>$1</h6>')
       .replace(/^###\s+(.+)$/gm, '<h5>$1</h5>')
       .replace(/^##\s+(.+)$/gm, '<h4>$1</h4>')
@@ -970,6 +1037,24 @@
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\n{2,}/g, '</p><p>')
       .replace(/\n/g, '<br>');
+      tables.forEach(([token, table]) => { html = html.replace(token, `</p>${table}<p>`); });
+      return html;
+    };
+    // V3 reports make the agent's cleaned final memo the primary reading
+    // surface. The legacy digest remains a compatible fallback for history.
+    const researchReport = report.research_report && typeof report.research_report === "object"
+      ? report.research_report
+      : (report.research_digest && typeof report.research_digest === "object" ? report.research_digest : null);
+    const researchText = String(researchReport?.content || "").trim();
+    if (researchText) {
+      const refs = Array.isArray(researchReport.evidence_refs)
+        ? researchReport.evidence_refs.filter((item) => sourceNames.has(item))
+        : [];
+      const badge = report.report_mode === "v3_agent_final_raw" ? "智能体最终回答" : (researchReport.confidence === "partial" ? "部分恢复研究" : "AI 研究综述");
+      const subtitle = report.report_mode === "v3_agent_final_raw" ? "按智能体最终回答原文展示" : "基于公开信息形成的研究解读";
+      target.innerHTML = `<article class="report-card stock-research-report"><header><div><h3>${escapeHtml(researchReport.title || "智能体研究综述")}</h3><p>${escapeHtml(subtitle)}</p></div><span>${escapeHtml(badge)}</span></header><div class="research-markdown research-report-content"><p>${markdownHtml(researchText)}</p></div>${refs.length ? `<footer><a href="#stockSourcesSection">依据：${escapeHtml(refs.join(" / "))}</a></footer>` : ""}</article>`;
+      return;
+    }
     const objectRowsHtml = (value) => `<dl class="research-metrics">${Object.entries(value).slice(0, 32).map(([label, item]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(typeof item === "object" ? JSON.stringify(item) : scalar(item))}</dd></div>`).join("")}</dl>`;
     const contentHtml = (block) => {
       const content = block.content ?? block.body ?? "";
@@ -1042,6 +1127,10 @@
   }
 
   function renderStockCoreSummary(report) {
+    const summaryRow = document.querySelector(".stock-summary-row");
+    const isRawAgentReport = report.report_mode === "v3_agent_final_raw";
+    if (summaryRow) summaryRow.hidden = isRawAgentReport;
+    if (isRawAgentReport) return;
     const core = report.core_summary || {};
     const overall = document.getElementById("stockOverallView");
     const risk = document.getElementById("stockRiskLevel");
@@ -1123,9 +1212,15 @@
     activeStockCode = String(stock.stock_code || ""); activeStockTechnical = report.technical || null; activeStockChartPeriod = "day";
     document.querySelectorAll("[data-stock-chart-period]").forEach((button) => button.classList.toggle("active", button.dataset.stockChartPeriod === "day"));
     drawStockChart(report.technical); renderStockResearchDetails(report); renderStockEvents(report.event_timeline); renderStockObservationCalendar(report.event_timeline); renderCatalysts(report.catalysts);
+    if (report.report_mode === "v3_agent_final_raw") {
+      document.getElementById("stockResearchDetails")?.setAttribute("hidden", "");
+      document.getElementById("stockEventTimeline")?.closest("section")?.setAttribute("hidden", "");
+      document.getElementById("stockObservationCalendar")?.closest("section")?.setAttribute("hidden", "");
+      document.getElementById("stockCatalystTable")?.closest("section")?.setAttribute("hidden", "");
+    }
     renderResearchSections(report);
     const dataNote = document.getElementById("stockReportDataNote");
-    if (dataNote) dataNote.textContent = report.generated_at ? `生成于 ${report.generated_at}` : "";
+    if (dataNote) dataNote.textContent = report.report_mode === "v3_agent_final_raw" ? "智能体最终回答" : (report.generated_at ? `生成于 ${report.generated_at}` : "");
     if (dataNote && report.report_mode === "verified_data_fallback") dataNote.textContent = (report.blocks || report.sections || []).length >= 3 ? "已展示已返回的研究内容；部分来源仍需核验" : "事实数据报告，AI 文字解读待补充";
     if (dataNote && report.review_status === "needs_review") dataNote.textContent = "报告可阅读，自动发布前需补充核验";
     if (dataNote && report.source_coverage === "limited" && report.review_status !== "needs_review") dataNote.textContent = "来源覆盖有限，部分研究结论仍需结合后续公告核验";
@@ -1392,6 +1487,8 @@
     ["lastPrice", "changePct", "turnoverAmount", "peTtm"].forEach((id) => setText(id, "--"));
     const sections = document.getElementById("stockReportSections");
     if (sections) sections.innerHTML = '<p class="muted-text">智能体分析中请稍后。</p>';
+    const summaryRow = document.querySelector(".stock-summary-row");
+    if (summaryRow) summaryRow.hidden = false;
     renderStockSources([]);
   }
 
@@ -2417,6 +2514,7 @@
     initStockEntry();
     initAuthPages();
     initSiteNavigation();
+    initSiteNotices();
     initHeaderAccount();
     initStockAnalysis();
     initMarketDigest();

@@ -1,4 +1,7 @@
+import asyncio
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from app.services.stock_report_quality import publish_stock_report, sanitize_public_stock_report
 from app.services.stock_analysis_service import StockAnalysisService
@@ -70,6 +73,89 @@ class StockReportQualityTests(unittest.TestCase):
         self.assertNotIn("cached_agent_evidence", public)
         self.assertEqual(public["quality"]["rejected_blocks"], [])
         self.assertEqual(len(public["blocks"]), 1)
+
+    def test_v3_raw_final_report_preserves_agent_markdown(self):
+        content = "# 中科飞测研究\n\n建议立即买入仅用于测试原文保真。\n\n<code>原始结论</code>"
+        payload = {
+            "stock": {"stock_name": "中科飞测", "stock_code": "688361"},
+            "report_mode": "v3_agent_final_raw",
+            "research_report": {"title": "智能体研究综述", "content": content, "source": "agent_final_raw", "confidence": "agent_final"},
+            "blocks": [{"title": "旧区块", "content": "不应展示"}],
+            "agent_raw_content": "private audit copy",
+            "_audit_payload": {"agent_raw_content": "private audit copy"},
+        }
+        public = sanitize_public_stock_report(payload)
+        self.assertEqual(public["research_report"]["content"], content)
+        self.assertEqual(public["research_digest"]["content"], content)
+        self.assertEqual(public["blocks"], [])
+        self.assertNotIn("agent_raw_content", public)
+
+    def test_personalization_context_keeps_complete_v3_research_report(self):
+        report_body = "# 中科飞测深度研究\n\n" + ("完整研究正文。" * 400)
+        context = StockAnalysisService._personalization_context(
+            {"position_percent": 35, "profit_loss_percent": -8},
+            {
+                "stock": {"stock_name": "中科飞测", "stock_code": "688361"},
+                "research_report": {
+                    "title": "智能体研究综述",
+                    "content": report_body,
+                    "source": "agent_final_raw",
+                },
+            },
+        )
+        self.assertEqual(context["research_report"]["content"], report_body)
+        self.assertEqual(context["research_report"]["source"], "agent_final_raw")
+
+    def test_personalization_uses_its_own_admin_prompt_and_skill_route(self):
+        captured = {}
+
+        class FakeClient:
+            async def run_task(self, task, input_payload, output_schema, tools, instructions):
+                captured.update({
+                    "task": task,
+                    "input": input_payload,
+                    "tools": tools,
+                    "instructions": instructions,
+                })
+                return {"overview": "结合完整研究报告，当前持仓需要关注波动与集中度风险。"}
+
+        class FakeContentService:
+            def get_agent_settings(self):
+                return SimpleNamespace(timeout_seconds=150)
+
+            def get_agent_task_prompt(self, module):
+                self.module = module
+                return SimpleNamespace(
+                    enabled=True,
+                    task_name="stock_personalized_review",
+                    prompt="根据完整研究报告生成私有持仓复评。",
+                    tools=["duan-yongping-investor"],
+                )
+
+        service = object.__new__(StockAnalysisService)
+        service._content_service = FakeContentService()
+        body = "# 完整研究报告\n\n公司基本面、技术趋势与风险事项。"
+        with patch("app.services.stock_analysis_service.create_agent_client", return_value=FakeClient()):
+            result = asyncio.run(service._run_personalization_agent(
+                {"position_percent": 40, "profit_loss_percent": 6},
+                {"stock": {"stock_name": "中科飞测", "stock_code": "688361"}, "research_report": {"content": body}},
+            ))
+
+        self.assertEqual(service._content_service.module, "stock_personalization")
+        self.assertEqual(captured["task"], "stock_personalized_review")
+        self.assertEqual(captured["instructions"], ["根据完整研究报告生成私有持仓复评。"])
+        self.assertEqual(captured["tools"], ["duan-yongping-investor"])
+        self.assertEqual(captured["input"]["research_report"]["content"], body)
+        self.assertEqual(result["report_mode"], "ai_research")
+
+    def test_master_review_context_keeps_complete_v3_research_report(self):
+        body = "# 中科飞测完整报告\n\n" + ("深度研究内容。" * 6000) + "\n\n报告末尾结论。"
+        context = StockAnalysisService._master_review_context({
+            "stock": {"stock_name": "中科飞测", "stock_code": "688361"},
+            "research_report": {"title": "智能体研究综述", "content": body},
+        })
+        self.assertEqual(context["research_report"]["content"], body)
+        self.assertTrue(context["research_report"]["content"].endswith("报告末尾结论。"))
 
     def test_status_message_never_becomes_core_conclusion(self):
         raw = {
@@ -207,9 +293,11 @@ class StockReportQualityTests(unittest.TestCase):
         }
         report = publish_stock_report(raw, self.verified, "中科飞测", "688361")
         self.assertEqual(report["research_digest"]["source"], "agent_final")
+        self.assertEqual(report["research_report"]["source"], "agent_final")
         self.assertIn("半导体检测设备", report["research_digest"]["content"])
         public = sanitize_public_stock_report({"stock": {"stock_name": "中科飞测", "stock_code": "688361"}, **report, "agent_raw_content": "private"})
         self.assertIn("research_digest", public)
+        self.assertIn("research_report", public)
         self.assertNotIn("agent_raw_content", public)
         self.assertNotIn("rejected_digest", public["quality"])
 
@@ -223,6 +311,21 @@ class StockReportQualityTests(unittest.TestCase):
         report = publish_stock_report(raw, self.verified, "中科飞测", "688361")
         self.assertIsNone(report["research_digest"])
         self.assertEqual(report["quality"]["rejected_digest"], "包含工具、技能或搜索页面噪声")
+
+    def test_research_report_keeps_clean_paragraphs_and_removes_noise(self):
+        raw = {
+            "research_report": {
+                "title": "中科飞测深度研究",
+                "content": "## 公司定位\n中科飞测主营半导体检测设备，业务进展仍需结合后续披露核验。\n\n<hermes_tool_evidence> retrieved_entities 数组与返回数据结构，调用 /v1/rag-entity-retrieve。\n\n## 技术观察\n当前价格低于 MA20，短期趋势偏谨慎，需结合成交量确认修复强度。\n\n建议立即买入中科飞测。",
+            }
+        }
+        report = publish_stock_report(raw, self.verified, "中科飞测", "688361")
+        content = report["research_report"]["content"]
+        self.assertIn("半导体检测设备", content)
+        self.assertIn("技术观察", content)
+        self.assertNotIn("retrieved_entities", content)
+        self.assertNotIn("立即买入", content)
+        self.assertEqual(report["research_report"], report["research_digest"])
 
     def test_keeps_entity_scoped_news_without_company_name_in_headline(self):
         raw = {

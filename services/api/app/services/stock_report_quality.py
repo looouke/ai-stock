@@ -278,8 +278,8 @@ def _clean_blocks(raw: dict[str, Any], stock_name: str, stock_code: str) -> tupl
 
 
 def _clean_research_digest(raw: dict[str, Any], stock_name: str, stock_code: str, source_titles: set[str]) -> tuple[dict[str, Any] | None, str | None]:
-    """Keep a long-form research recovery separate from the block layout."""
-    candidate = raw.get("research_digest")
+    """Keep the long-form report while rejecting only polluted paragraphs."""
+    candidate = raw.get("research_report") or raw.get("research_digest")
     if isinstance(candidate, str):
         candidate = {"content": candidate}
     if not isinstance(candidate, dict):
@@ -287,10 +287,24 @@ def _clean_research_digest(raw: dict[str, Any], stock_name: str, stock_code: str
     content = candidate.get("content") or candidate.get("body") or candidate.get("markdown") or candidate.get("text")
     if not isinstance(content, str):
         return None, "研究综述不是可展示文本"
-    content = _soften_advice(_repair_text(content, 18000))
-    reason = _quality_reason(f"研究综述\n{content}", stock_name, stock_code)
-    if reason:
-        return None, reason
+    # Hermes can occasionally append one MCP schema, navigation fragment, or
+    # malformed line after an otherwise useful final report. Treat each
+    # paragraph as an independently publishable unit so that fragment does
+    # not discard the completed research memo.
+    paragraphs = re.split(r"\n\s*\n+", _repair_text(content, 24000))
+    accepted, rejected = [], []
+    for paragraph in paragraphs:
+        paragraph = _soften_advice(_repair_text(paragraph, 5000))
+        if not paragraph:
+            continue
+        reason = _quality_reason(f"{stock_name}（{stock_code}）\n{paragraph}", stock_name, stock_code, allow_short=True)
+        if reason:
+            rejected.append(reason)
+            continue
+        accepted.append(paragraph)
+    content = "\n\n".join(accepted).strip()
+    if len(content) < 80:
+        return None, rejected[0] if rejected else "研究综述有效正文过短"
     source = str(candidate.get("source") or "agent_final").strip()
     if source not in {"agent_final", "dashboard_recovery", "evidence_recovery"}:
         source = "agent_final"
@@ -301,7 +315,7 @@ def _clean_research_digest(raw: dict[str, Any], stock_name: str, stock_code: str
     if not isinstance(refs, list):
         refs = [refs]
     return {
-        "title": _repair_text(candidate.get("title") or "研究综述", 80) or "研究综述",
+        "title": _repair_text(candidate.get("title") or "智能体研究综述", 80) or "智能体研究综述",
         "content": content,
         "source": source,
         "confidence": confidence,
@@ -684,6 +698,9 @@ def publish_stock_report(raw_value: Any, verified_data: dict[str, Any], stock_na
         "event_timeline": events[:12],
         "catalysts": catalysts[:10],
         "chart_annotations": _clean_value(raw.get("chart_annotations") or [], stock_name, stock_code) or [],
+        # Keep the old name for existing histories and review contexts. New
+        # clients use research_report as the primary, full-width report body.
+        "research_report": research_digest,
         "research_digest": research_digest,
         "sources": sources,
         "source_coverage": source_coverage,
@@ -701,11 +718,31 @@ def sanitize_public_stock_report(payload: dict[str, Any]) -> dict[str, Any]:
     public = deepcopy(payload)
     for key in AUDIT_KEYS:
         public.pop(key, None)
+    # V3 raw-final reports intentionally preserve the terminal assistant
+    # answer. The browser renderer escapes Markdown-derived HTML; publication
+    # must not rewrite, shorten, or reconstruct this primary report body.
+    if public.get("report_mode") == "v3_agent_final_raw":
+        report = public.get("research_report") if isinstance(public.get("research_report"), dict) else {}
+        content = report.get("content") if isinstance(report.get("content"), str) else ""
+        if content:
+            public["research_report"] = report
+            public["research_digest"] = report
+        public["sections"] = []
+        public["blocks"] = []
+        public["report_blocks"] = []
+        public["risk_factors"] = []
+        public["event_timeline"] = []
+        public["catalysts"] = []
+        public["sources"] = []
+        public["chart_annotations"] = []
+        public["quality"] = {"score": 100, "publishable": bool(content), "rejected_blocks": [], "warnings": []}
+        public.pop("diagnostics", None)
+        return public
     stock = public.get("stock") if isinstance(public.get("stock"), dict) else {}
     stock_name = str(stock.get("stock_name") or "该股票")
     stock_code = str(stock.get("stock_code") or "")
     published = publish_stock_report(public, public, stock_name, stock_code)
-    for key in ("title", "summary", "core_summary", "blocks", "report_blocks", "sections", "risk_factors", "event_timeline", "catalysts", "sources", "source_coverage", "quality", "chart_annotations", "research_digest"):
+    for key in ("title", "summary", "core_summary", "blocks", "report_blocks", "sections", "risk_factors", "event_timeline", "catalysts", "sources", "source_coverage", "quality", "chart_annotations", "research_report", "research_digest"):
         public[key] = published[key]
     # Rejection samples can contain the exact polluted text they describe.
     # Keep them in the administrator audit payload, not in member responses.

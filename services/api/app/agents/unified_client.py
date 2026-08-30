@@ -111,7 +111,7 @@ class UnifiedAgentClient:
         # active agent choose any additional installed capability it needs.
         preferred_tools = [str(item).strip() for item in (tools or []) if str(item).strip()]
         effective_instructions = list(instructions or [])
-        if preferred_tools:
+        if preferred_tools and task != "stock_report_v3_generate":
             effective_instructions.append(
                 "\u5efa\u8bae\u4f18\u5148\u4f7f\u7528\u7684\u6280\u80fd/\u5de5\u5177\uff08\u975e\u9650\u5236\uff09\uff1a"
                 + ", ".join(preferred_tools)
