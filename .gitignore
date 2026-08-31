@@ -30,6 +30,15 @@ api-bridge/.daemon.*
 deploy/*.zip
 deploy/migration-*/
 deploy/app-migration-consistent.sqlite3
+
+# Production runtime state and generated research reports are not source code.
+services/api/data/
+api-bridge/*.json
+api-bridge/*.md
+!api-bridge/SKILL.md
+/点评_*.md
+/宇树_*.md
+/贵州茅台*_个股分析报告_*.md
 .DS_Store
 Thumbs.db
 
